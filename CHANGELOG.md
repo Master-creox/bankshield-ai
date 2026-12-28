@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.7.0 — 2026-12-29 (Phase 3 Final)
+- API v1 stability freeze notes (additive changes only; breaking = /api/v2)
+- pyproject.toml package-ready + `bankshield` CLI (serve/demo/scenarios/config-check/version); not published to PyPI
+- Config validation endpoint + CLI check (issues/warnings, no secret values)
+- Health/readiness endpoints, graceful error format, X-Request-Id tracing + process time
+- Docs pages: quickstart, architecture, security, API, API stability
+- Load test script; velocity SQLite snapshot thread-safety fix
+- 92 tests
+
 ## v0.6.0 — 2026-12-29 (Phase 3 Upgrade)
 - WAF middleware: SQLi/XSS/path-traversal/command-injection/SSRF pattern
   blocking (block/log modes) with audit + live-feed events

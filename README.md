@@ -58,6 +58,7 @@ BankShield AI watches that behaviour.
 | **Audit hash chain (v0.6)** | Every audit entry hash-linked to the previous; tamper/delete detection via verify endpoint |
 | **Backup/restore (v0.6)** | Checksummed JSON export/import, tampered backup refused, vault stays encrypted |
 | **Pentest checklist (v0.6)** | `docs/pentest-checklist.md` — authorized own-deployment testing only, automated in tests |
+| **Phase 3 Final (v0.7)** | API v1 stability freeze, `pyproject.toml` package-ready (not PyPI-published), `bankshield` CLI, config validation, `/ready`, graceful errors, request tracing, docs pages, load test |
 
 ## Response engine
 
@@ -241,6 +242,8 @@ config included.
       security headers, field-encryption vault, MFA simulation + device
       binding, signed sessions, audit hash chain, backup/restore,
       pentest checklist, 84 tests
+- [x] Phase 3 Final (v0.7.0) — API freeze, package-ready pyproject + CLI,
+      config validation, readiness, tracing/errors, docs, load test, 92 tests
 - [ ] Phase 4 — Gradient-boosting assist on synthetic labelled data
 - [ ] Phase 5 — Live demo deploy verification + hardening
 

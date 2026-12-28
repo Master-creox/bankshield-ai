@@ -7,7 +7,7 @@ compliance claims; a human must review before any real use.
 from __future__ import annotations
 from datetime import datetime, timezone
 
-def build_incident_report(store, engine, version: str = "0.6.0") -> dict:
+def build_incident_report(store, engine, version: str = "0.7.0") -> dict:
     stats = store.stats()
     alerts = store.alerts()[:50]
     decisions = store.recent_decisions(50)

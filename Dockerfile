@@ -3,7 +3,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY app ./app
-COPY demo.py .
+COPY demo.py load_test.py pyproject.toml README.md LICENSE .
 RUN useradd -m bankshield && mkdir -p /app/data && chown -R bankshield /app
 USER bankshield
 ENV BANKSHIELD_DB=/app/data/bankshield.db

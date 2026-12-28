@@ -1,4 +1,4 @@
-"""BankShield AI — FastAPI core (v0.6, Phase 3 Upgrade).
+"""BankShield AI — FastAPI core (v0.7, Phase 3 Final).
 
 Defensive prototype. Synthetic data only. No real bank system is
 connected, scanned or touched.
@@ -12,7 +12,9 @@ from datetime import timedelta
 import secrets as _secrets
 from datetime import datetime, timezone
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.responses import HTMLResponse, PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -38,12 +40,43 @@ from .crypto import FieldCipher, mask
 from .mfa import (OTP_MAX_ATTEMPTS, OTP_TTL_SECONDS, MfaService,
                   mfa_demo_mode)
 from .waf import waf_enabled, waf_middleware, waf_mode
+from .config import validate_config
 
-app = FastAPI(title="BankShield AI", version="0.6.0",
+app = FastAPI(title="BankShield AI", version="0.7.0",
               description="Real-time bank fraud firewall prototype — synthetic data only.")
 app.state.rate_limiter = TokenBucketLimiter(
     int(os.environ.get("BANKSHIELD_RATE_LIMIT_PER_MIN", "300")))
 rate_limit_middleware(app, app.state.rate_limiter)
+
+import time as _time
+@app.middleware("http")
+async def request_tracing(request: Request, call_next):
+    request_id = request.headers.get("X-Request-Id") or uuid.uuid4().hex
+    request.state.request_id = request_id
+    start = _time.perf_counter()
+    response = await call_next(request)
+    response.headers["X-Request-Id"] = request_id
+    response.headers["X-Process-Time-Ms"] = f"{(_time.perf_counter()-start)*1000:.2f}"
+    return response
+
+def _error(request: Request, status: int, message, details=None):
+    rid = getattr(request.state, "request_id", None) or request.headers.get("X-Request-Id") or uuid.uuid4().hex
+    body = {"detail": message,
+            "error": {"code": status, "message": str(message),
+                      "request_id": rid, "details": details}}
+    return JSONResponse(body, status_code=status, headers={"X-Request-Id": rid})
+
+@app.exception_handler(HTTPException)
+async def http_error(request: Request, exc: HTTPException):
+    return _error(request, exc.status_code, exc.detail)
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError):
+    return _error(request, 422, "validation error", exc.errors())
+
+@app.exception_handler(Exception)
+async def unhandled_error(request: Request, exc: Exception):
+    return _error(request, 500, "internal error")
 
 engine = RiskEngine()
 _DB_PATH = sqlite_path()
@@ -225,8 +258,10 @@ def security_status() -> dict:
 
 @app.get("/api/v1/health")
 def health() -> dict:
-    return {"status": "ok", "service": "bankshield-ai", "version": "0.6.0",
-            "phase": "3-upgrade",
+    return {"status": "ok", "service": "bankshield-ai", "version": "0.7.0",
+            "phase": "3-final",
+            "api_stability": "v1 frozen; additive changes only",
+            "config": validate_config(),
             "multi_tenant": True, "default_tenant": DEFAULT_TENANT,
             "channels": sorted(CHANNEL_PROFILES),
             "data": "synthetic only", "prototype": True,
@@ -242,6 +277,21 @@ def health() -> dict:
                          if k != "url"},
             "feedback_adjusted_rules": len(engine.weight_adjustments),
             "security": security_status()}
+
+
+@app.get("/api/v1/ready")
+def ready() -> dict:
+    config = validate_config()
+    checks = {"config_valid": config["valid"],
+              "database": bool(database_config()),
+              "audit_chain": store.verify_audit_chain().get("valid", True)}
+    return {"ready": all(checks.values()), "checks": checks,
+            "version": "0.7.0", "phase": "3-final", "data": "synthetic only"}
+
+
+@app.get("/api/v1/config/validate")
+def config_validate() -> dict:
+    return validate_config()
 
 
 @app.post("/api/v1/events/login")
@@ -558,7 +608,7 @@ def webhook_status() -> dict:
 @app.post("/api/v1/webhooks/test", dependencies=[Depends(require_role("admin"))])
 def webhook_test() -> dict:
     result = webhooks.send("webhook_test",
-                           {"service": "bankshield-ai", "version": "0.6.0",
+                           {"service": "bankshield-ai", "version": "0.7.0",
                             "data": "synthetic only"})
     store.record_webhook("webhook_test", result)
     _publish("webhook_test", result)

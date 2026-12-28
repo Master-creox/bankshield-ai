@@ -45,7 +45,7 @@ class MemoryVelocityCounters:
 class SQLiteVelocityCounters:
     backend = "sqlite"
     def __init__(self, path: str = ":memory:"):
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.execute("""CREATE TABLE IF NOT EXISTS velocity_counters(
@@ -65,12 +65,13 @@ class SQLiteVelocityCounters:
         return self.snapshot(key, window_seconds)
     def snapshot(self, key: str, window_seconds: int = 3600) -> dict:
         b = _bucket(window_seconds)
-        row = self.db.execute(
-            "SELECT count,amount FROM velocity_counters WHERE key=? AND window_seconds=? AND window_start=?",
-            (key, window_seconds, b)).fetchone()
-        return {"key": key, "window_seconds": window_seconds, "window_start": b,
-                "count": row["count"] if row else 0,
-                "amount": row["amount"] if row else 0.0, "backend": self.backend}
+        with self._lock:
+            row = self.db.execute(
+                "SELECT count,amount FROM velocity_counters WHERE key=? AND window_seconds=? AND window_start=?",
+                (key, window_seconds, b)).fetchone()
+            return {"key": key, "window_seconds": window_seconds, "window_start": b,
+                    "count": row["count"] if row else 0,
+                    "amount": row["amount"] if row else 0.0, "backend": self.backend}
     def reset(self, key: str | None = None) -> None:
         with self._lock:
             if key is None: self.db.execute("DELETE FROM velocity_counters")

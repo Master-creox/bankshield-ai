@@ -1,4 +1,4 @@
-# BankShield AI — Render deployment (Phase 3 Upgrade / v0.6.0)
+# BankShield AI — Render deployment (Phase 3 Upgrade / v0.7.0)
 # Defensive prototype, synthetic data only. Set secrets in the Render
 # dashboard (Environment tab) — never commit real values here.
 services:
