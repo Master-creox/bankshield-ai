@@ -1,0 +1,261 @@
+"""BankShield AI risk engine — explainable, rules-first, synthetic data only.
+
+Every score is a sum of named signals with weights and human-readable
+details. No black-box decisions: an analyst can always see *why*.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+
+RULE_VERSION = "1.0.0"
+
+# Decision bands (blueprint section 4.6)
+BANDS = [(85, "BLOCK"), (65, "HOLD"), (40, "STEP_UP"), (0, "ALLOW")]
+
+
+def decision_for(score: int) -> str:
+    for floor, name in BANDS:
+        if score >= floor:
+            return name
+    return "ALLOW"
+
+
+@dataclass
+class Signal:
+    rule: str
+    weight: int
+    detail: str
+
+    def as_dict(self) -> dict:
+        return {"rule": self.rule, "weight": self.weight, "detail": self.detail}
+
+
+@dataclass
+class AccountProfile:
+    """Behaviour baseline for one (synthetic) account."""
+
+    account_id: str
+    account_type: str = "retail"  # retail | corporate
+    median_amount: float = 5_000.0
+    daily_amount_norm: float = 50_000.0
+    usual_hour_start: int = 8
+    usual_hour_end: int = 22
+    known_devices: set = field(default_factory=set)
+    known_beneficiaries: set = field(default_factory=set)
+    dormant_days: int = 0
+
+
+@dataclass
+class TxnEvent:
+    transaction_id: str
+    from_account: str
+    to_account: str
+    amount: float
+    ts: datetime
+    channel: str = "net_banking"
+    device_id: str | None = None
+    ip: str | None = None
+    beneficiary_added_minutes_ago: float | None = None  # None = long-known payee
+    maker_id: str | None = None
+    checker_id: str | None = None
+    maker_device: str | None = None
+    checker_device: str | None = None
+    maker_ip: str | None = None
+    checker_ip: str | None = None
+    approval_seconds: float | None = None
+    session_risk: int = 0  # carried from login guard
+    # AI-attack / bot signals (flags supplied by edge detectors in a real bank;
+    # in this prototype they are inputs so the response logic can be tested)
+    deepfake_approval_suspected: bool = False
+    prompt_injection_attempt: bool = False
+    api_requests_per_minute: int = 0
+    headless_browser: bool = False
+
+
+class VelocityTracker:
+    """In-memory sliding-window counters per account (Redis in production)."""
+
+    def __init__(self) -> None:
+        self._events: dict[str, list[tuple[datetime, float, str]]] = {}
+
+    def record(self, account_id: str, ts: datetime, amount: float, payee: str) -> None:
+        self._events.setdefault(account_id, []).append((ts, amount, payee))
+
+    def window(self, account_id: str, ts: datetime, minutes: int) -> list[tuple[datetime, float, str]]:
+        start = ts - timedelta(minutes=minutes)
+        return [e for e in self._events.get(account_id, []) if start <= e[0] <= ts]
+
+    def reset(self) -> None:
+        self._events.clear()
+
+
+class RiskEngine:
+    def __init__(self) -> None:
+        self.velocity = VelocityTracker()
+        self.payee_senders: dict[str, set] = {}  # mule fan-in tracking
+        self.payee_first_seen: dict[str, datetime] = {}
+
+    # ------------------------------------------------------------------ login
+    def score_login(self, *, account_id: str, profile: AccountProfile, device_id: str,
+                    ip: str, country: str = "IN", home_country: str = "IN",
+                    failed_attempts_10m: int = 0, distinct_accounts_from_ip_10m: int = 0,
+                    minutes_since_last_login: float | None = None,
+                    last_login_country: str | None = None,
+                    otp_requests_10m: int = 0,
+                    api_requests_per_minute: int = 0,
+                    headless_browser: bool = False) -> dict:
+        signals: list[Signal] = []
+        if device_id not in profile.known_devices:
+            signals.append(Signal("new_device", 15, "Login from a device never seen for this account"))
+        if country != home_country:
+            signals.append(Signal("foreign_login", 15, f"Login country {country} differs from home country {home_country}"))
+        if (last_login_country and last_login_country != country
+                and minutes_since_last_login is not None and minutes_since_last_login < 180):
+            signals.append(Signal("impossible_travel", 25,
+                                  f"Country changed {last_login_country} -> {country} within {minutes_since_last_login:.0f} minutes"))
+        if failed_attempts_10m >= 5:
+            signals.append(Signal("failed_login_burst", 20, f"{failed_attempts_10m} failed logins in 10 minutes"))
+        # AI-bot credential stuffing: one IP trying many accounts
+        if distinct_accounts_from_ip_10m >= 10:
+            signals.append(Signal("credential_stuffing_bot", 30,
+                                  f"Same IP tried {distinct_accounts_from_ip_10m} different accounts in 10 minutes (AI-bot pattern)"))
+        if otp_requests_10m >= 4:
+            signals.append(Signal("otp_fatigue", 15, f"{otp_requests_10m} OTP requests in 10 minutes"))
+        signals += self._bot_signals(api_requests_per_minute, headless_browser)
+        return self._result(signals)
+
+    # ------------------------------------------------------------ transaction
+    def score_transaction(self, txn: TxnEvent, profile: AccountProfile) -> dict:
+        signals: list[Signal] = []
+        auto_hold = False
+
+        if txn.session_risk:
+            signals.append(Signal("session_risk", min(txn.session_risk, 30),
+                                  "Risk carried from login/device guard for this session"))
+
+        # Maker-checker integrity — the Dec 2026 lesson
+        if txn.maker_device and txn.checker_device and txn.maker_device == txn.checker_device:
+            signals.append(Signal("maker_checker_same_device", 35,
+                                  "Maker and checker approved from the same device fingerprint"))
+            auto_hold = True
+        if txn.maker_ip and txn.checker_ip and txn.maker_ip == txn.checker_ip and txn.maker_id != txn.checker_id:
+            signals.append(Signal("maker_checker_same_ip", 20,
+                                  "Maker and checker share the same IP address"))
+            auto_hold = True
+        if txn.approval_seconds is not None and txn.approval_seconds < 30:
+            signals.append(Signal("instant_checker_approval", 10,
+                                  f"Checker approved {txn.approval_seconds:.0f}s after maker created the payment"))
+
+        # New beneficiary, large + immediate (no cooling period)
+        if txn.beneficiary_added_minutes_ago is not None and txn.beneficiary_added_minutes_ago < 60:
+            if txn.amount >= 100_000:
+                signals.append(Signal("new_beneficiary_immediate_large", 20,
+                                      f"Payee added {txn.beneficiary_added_minutes_ago:.0f} minutes ago, first transfer Rs.{txn.amount:,.0f}"))
+            else:
+                signals.append(Signal("new_beneficiary_recent", 8,
+                                      f"Payee added {txn.beneficiary_added_minutes_ago:.0f} minutes ago"))
+
+        # Amount anomaly vs the account's own baseline
+        if profile.median_amount > 0:
+            ratio = txn.amount / profile.median_amount
+            if ratio >= 20:
+                signals.append(Signal("amount_anomaly", 20,
+                                      f"Rs.{txn.amount:,.0f} is {ratio:.0f}x this account's median transaction"))
+            elif ratio >= 8:
+                signals.append(Signal("amount_anomaly", 12,
+                                      f"Rs.{txn.amount:,.0f} is {ratio:.0f}x this account's median transaction"))
+            elif ratio >= 4:
+                signals.append(Signal("amount_anomaly", 6,
+                                      f"Rs.{txn.amount:,.0f} is {ratio:.0f}x this account's median transaction"))
+
+        # Velocity (including this transaction)
+        last10 = self.velocity.window(txn.from_account, txn.ts, 10)
+        count10 = len(last10) + 1
+        amount10 = sum(a for _, a, _ in last10) + txn.amount
+        if count10 >= 10:
+            signals.append(Signal("velocity_count_10m", 20, f"{count10} transactions in 10 minutes"))
+        elif count10 >= 5:
+            signals.append(Signal("velocity_count_10m", 12, f"{count10} transactions in 10 minutes"))
+        elif count10 >= 3:
+            signals.append(Signal("velocity_count_10m", 6, f"{count10} transactions in 10 minutes"))
+        if profile.daily_amount_norm > 0 and amount10 > profile.daily_amount_norm:
+            signals.append(Signal("velocity_amount_10m", 20,
+                                  f"Rs.{amount10:,.0f} in 10 minutes vs Rs.{profile.daily_amount_norm:,.0f} daily norm"))
+
+        # Structuring: repeated just-below-threshold amounts
+        recent_amounts = [a for _, a, _ in self.velocity.window(txn.from_account, txn.ts, 60)]
+        just_below = sum(1 for a in recent_amounts + [txn.amount] if 45_000 <= a < 50_000)
+        if just_below >= 3:
+            signals.append(Signal("structuring_pattern", 18,
+                                  f"{just_below} transfers just below Rs.50,000 in 1 hour (splitting pattern)"))
+
+        # Adaptive AI fraud: many different payees + varying amounts, fast
+        payees_10m = {p for _, _, p in last10} | {txn.to_account}
+        amounts_10m = [a for _, a, _ in last10] + [txn.amount]
+        if len(payees_10m) >= 5 and len(set(amounts_10m)) >= 4:
+            signals.append(Signal("adaptive_fraud_pattern", 15,
+                                  f"{len(payees_10m)} different payees with varying amounts in 10 minutes (adaptive/AI-driven pattern)"))
+
+        # Mule fan-in: payee receiving from many unrelated senders
+        senders = self.payee_senders.get(txn.to_account, set())
+        if len(senders) >= 10:
+            signals.append(Signal("mule_fan_in", 15,
+                                  f"Payee already received from {len(senders)} unrelated senders"))
+        elif len(senders) >= 5:
+            signals.append(Signal("mule_fan_in", 8,
+                                  f"Payee already received from {len(senders)} unrelated senders"))
+
+        # Time + dormancy anomalies
+        hour = txn.ts.hour
+        if not (profile.usual_hour_start <= hour <= profile.usual_hour_end):
+            signals.append(Signal("time_anomaly", 8,
+                                  f"Transaction at {hour:02d}:00, outside this account's usual hours"))
+        if profile.dormant_days >= 90:
+            signals.append(Signal("dormant_account_wakeup", 15,
+                                  f"Account dormant {profile.dormant_days} days, suddenly sending money out"))
+
+        # AI-attack flags
+        if txn.deepfake_approval_suspected:
+            signals.append(Signal("deepfake_approval_suspected", 30,
+                                  "Voice/video approval flagged as possible deepfake — human call-back required"))
+            auto_hold = True
+        if txn.prompt_injection_attempt:
+            signals.append(Signal("prompt_injection_attempt", 20,
+                                  "Chatbot/API input contained a prompt-injection attempt in this session"))
+        signals += self._bot_signals(txn.api_requests_per_minute, txn.headless_browser)
+
+        result = self._result(signals)
+        if auto_hold and result["decision"] in ("ALLOW", "STEP_UP"):
+            result["decision"] = "HOLD"
+            result["auto_hold"] = True
+            result["score"] = max(result["score"], 65)
+        else:
+            result["auto_hold"] = auto_hold
+
+        # Record for future velocity / mule checks
+        self.velocity.record(txn.from_account, txn.ts, txn.amount, txn.to_account)
+        self.payee_senders.setdefault(txn.to_account, set()).add(txn.from_account)
+        self.payee_first_seen.setdefault(txn.to_account, txn.ts)
+        return result
+
+    def _bot_signals(self, rpm: int, headless: bool) -> list[Signal]:
+        out = []
+        if rpm >= 300:
+            out.append(Signal("bot_api_rate", 25, f"{rpm} API requests/minute — automated bot traffic"))
+        elif rpm >= 120:
+            out.append(Signal("bot_api_rate", 15, f"{rpm} API requests/minute — unusually high"))
+        elif rpm >= 60:
+            out.append(Signal("bot_api_rate", 8, f"{rpm} API requests/minute — above human pace"))
+        if headless:
+            out.append(Signal("headless_browser", 15, "Headless/automated browser fingerprint"))
+        return out
+
+    def _result(self, signals: list[Signal]) -> dict:
+        score = min(100, sum(s.weight for s in signals))
+        return {
+            "score": score,
+            "decision": decision_for(score),
+            "signals": [s.as_dict() for s in sorted(signals, key=lambda s: -s.weight)],
+            "rule_version": RULE_VERSION,
+        }
