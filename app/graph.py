@@ -143,6 +143,69 @@ class MuleGraph:
                 "summary": self.summary(),
                 "data": "synthetic only"}
 
+    # ------------------------------------------- risk propagation (v0.9)
+    def _seed_risks(self) -> dict[str, float]:
+        """Cheap structural seeds (no chain search): fan-in/fan-out/
+        shared-infra shapes. Used by propagation and engine checks."""
+        seeds: dict[str, float] = {}
+        for acc in set(self.in_senders) | set(self.out_payees):
+            fi, fo = self.fan_in(acc), self.fan_out(acc)
+            score = 0.0
+            if fi >= 5:
+                score += min(60, fi * 5)
+            if fo >= 10:
+                score += min(45, fo * 3)
+            infra = self.shared_infra(acc)
+            if infra["shared_devices"] or infra["shared_ips"]:
+                score += 15
+            if score:
+                seeds[acc] = min(100.0, score)
+        return seeds
+
+    def risk_propagation(self, decay: float = 0.55,
+                         iterations: int = 4) -> dict:
+        """Propagate mule risk across neighbours with decay (v0.9).
+
+        A clean-looking account one hop from a collector inherits part
+        of its risk; risk fades with distance. Synthetic graph only."""
+        seeds = self._seed_risks()
+        risk = dict(seeds)
+        neighbours: dict[str, set] = defaultdict(set)
+        for e in self.edges:
+            neighbours[e["src"]].add(e["dst"])
+            neighbours[e["dst"]].add(e["src"])
+        for _ in range(iterations):
+            updated = dict(risk)
+            for node, nbrs in neighbours.items():
+                inherited = max((risk.get(n, 0.0) * decay for n in nbrs),
+                                default=0.0)
+                updated[node] = max(risk.get(node, 0.0), inherited)
+            if updated == risk:
+                break
+            risk = updated
+        nodes = [{"account": acc, "propagated_risk": round(score, 1),
+                  "seed_risk": round(seeds.get(acc, 0.0), 1),
+                  "inherited": round(score - seeds.get(acc, 0.0), 1),
+                  "distinct_senders": self.fan_in(acc),
+                  "distinct_payees": self.fan_out(acc)}
+                 for acc, score in sorted(risk.items(),
+                                          key=lambda kv: -kv[1])
+                 if score >= 10]
+        return {"decay": decay, "iterations": iterations,
+                "seed_accounts": len(seeds), "nodes": nodes[:50],
+                "data": "synthetic only",
+                "note": "risk decays per hop; inherited risk alone is a "
+                        "review signal, never sole proof of fraud"}
+
+    def propagated_risk(self, account: str) -> float:
+        """Single-account propagated risk for engine scoring."""
+        if not self.edges:
+            return 0.0
+        for node in self.risk_propagation()["nodes"]:
+            if node["account"] == account:
+                return node["propagated_risk"]
+        return 0.0
+
     def summary(self) -> dict:
         return {"edges": len(self.edges),
                 "accounts": len(set(self.in_senders) | set(self.out_payees)),

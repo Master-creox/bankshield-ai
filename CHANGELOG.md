@@ -1,5 +1,32 @@
 # Changelog
 
+## v0.9.0 — 2026-12-29 (Phase 4: Adaptive AI Defence)
+- Attacker behaviour profiling: hashed actor fingerprints, tactic
+  classification (credential stuffing, account takeover, mule operator,
+  deepfake social engineering, chatbot manipulation, adaptive splitter,
+  insider collusion), tenant-scoped, no raw identifiers stored
+- Adaptive thresholds per tenant+channel: analyst confirm/release moves
+  step-up/hold bands 1 point per 3 same outcomes inside hard bounds;
+  block band fixed; engine decisions use adapted bands
+- Deepfake/voice-approval risk simulation: voice-clone probability,
+  voice/video liveness, lip-sync mismatch signals with auto-hold +
+  call-back guidance (detector inputs simulated, no real model)
+- Banking-chatbot prompt-injection guard: instruction override, system
+  prompt extraction, OTP extraction, transfer/limit bypass, fake
+  authority, obfuscation patterns incl. Hinglish; raw input hashed,
+  never echoed/stored
+- Federated-learning simulation across tenants: aggregate clipped
+  weight deltas only, raw-data fields rejected, minimum cohort 3,
+  Laplace noise (differential-privacy simulation), poisoning contained
+- Graph risk propagation: mule risk decays across neighbours, engine
+  signal for payees near mule shapes, propagation endpoint
+- Automated response playbooks (6) with mandatory analyst approval;
+  execution simulated, audited, webhook on approval
+- Red-team simulation scenarios: threshold probing, deepfake voice,
+  chatbot injection, federated poisoning, graph layering (defensive,
+  synthetic only)
+- Dashboard Phase 4 panel, rule version 5.0.0, 115 tests
+
 ## v0.8.0 — 2026-12-29 (Phase 1+2 Final)
 - Phase 1 Final: rule version 4.0.0 accuracy tuning, false-positive
   guardrails (trusted-pattern + weak-signals-only caps, critical signals

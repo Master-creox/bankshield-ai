@@ -1,4 +1,4 @@
-"""v0.8 Phase 1+2 Final tests: guardrails, explainability, rule
+"""v0.8 Phase 1+2 Final tests (version assertions updated for v0.9): guardrails, explainability, rule
 versioning, SSE resume, webhook retry/dead-letter, incident completeness."""
 from datetime import datetime, timezone
 
@@ -16,10 +16,10 @@ TS = datetime(2026, 12, 29, 12, 0, tzinfo=timezone.utc)
 
 def test_version_and_rules_endpoint():
     h = client.get("/api/v1/health").json()
-    assert h["version"] == "0.8.0" and h["phase"] == "1+2-final"
+    assert h["version"] == "0.9.0" and h["phase"] == "4"
     r = client.get("/api/v1/rules").json()
-    assert r["rule_version"] == RULE_VERSION == "4.0.0"
-    assert "4.0.0" in RULE_CHANGELOG and r["guardrails"]
+    assert r["rule_version"] == RULE_VERSION == "5.0.0"
+    assert "5.0.0" in RULE_CHANGELOG and "4.0.0" in RULE_CHANGELOG and r["guardrails"]
 
 
 def test_explainability_report():
@@ -27,7 +27,7 @@ def test_explainability_report():
     txn = TxnEvent("T1", "A1", "B1", 6000, TS, beneficiary_added_minutes_ago=None)
     r = eng.score_transaction(txn, prof)
     ex = r["explanation"]
-    assert ex["rule_version"] == "4.0.0" and ex["decision_bands"]["BLOCK"] == "85-100"
+    assert ex["rule_version"] == "5.0.0" and ex["decision_bands"]["BLOCK"] == "85-100"
     assert ex["recommended_action"] and "summary" in ex
 
 
@@ -90,7 +90,7 @@ def test_incident_completeness():
     assert r.status_code == 200
     body = r.json()
     assert body["completeness"]["completeness_percent"] == 100
-    assert body["rule_version"] == "4.0.0"
+    assert body["rule_version"] == "5.0.0"
     assert "webhook_dead_letters" in body and "event_bus" in body
     md = client.get("/api/v1/incident/report.md").text
     assert "Export completeness" in md
@@ -98,4 +98,4 @@ def test_incident_completeness():
 
 def test_dashboard_resume_wiring():
     html = client.get("/").text
-    assert "v0.8" in html and "last_event_id" in html and "replay_gap" in html
+    assert "v0.9" in html and "last_event_id" in html and "replay_gap" in html

@@ -1,4 +1,4 @@
-"""BankShield AI — FastAPI core (v0.8, Phase 1+2 Final).
+"""BankShield AI — FastAPI core (v0.9, Phase 4 adaptive AI defence).
 
 Defensive prototype. Synthetic data only. No real bank system is
 connected, scanned or touched.
@@ -42,8 +42,11 @@ from .mfa import (OTP_MAX_ATTEMPTS, OTP_TTL_SECONDS, MfaService,
                   mfa_demo_mode)
 from .waf import waf_enabled, waf_middleware, waf_mode
 from .config import validate_config
+from .adaptive import (PLAYBOOKS, AdaptiveThresholds, AttackerProfiler,
+                       FederatedSimulation, PlaybookEngine,
+                       assess_voice_approval, guard_chatbot_input)
 
-app = FastAPI(title="BankShield AI", version="0.8.0",
+app = FastAPI(title="BankShield AI", version="0.9.0",
               description="Real-time bank fraud firewall prototype — synthetic data only.")
 app.state.rate_limiter = TokenBucketLimiter(
     int(os.environ.get("BANKSHIELD_RATE_LIMIT_PER_MIN", "300")))
@@ -104,6 +107,17 @@ def _publish(event_type: str, payload: dict, webhook: bool = False) -> dict:
     return event
 
 
+# Phase 4 adaptive defence state (shared across tenant engines)
+adaptive_thresholds = AdaptiveThresholds()
+engine.adaptive = adaptive_thresholds
+attacker_profiler = AttackerProfiler()
+federated = FederatedSimulation()
+playbook_engine = PlaybookEngine()
+app.state.adaptive_thresholds = adaptive_thresholds
+app.state.attacker_profiler = attacker_profiler
+app.state.federated = federated
+app.state.playbooks = playbook_engine
+
 cipher = FieldCipher()
 mfa = MfaService()
 app.state.cipher = cipher
@@ -128,6 +142,7 @@ def engine_for(tenant_id: str = DEFAULT_TENANT) -> RiskEngine:
     if tenant not in ENGINES:
         fresh = RiskEngine()
         fresh.weight_adjustments = store.signal_adjustments()
+        fresh.adaptive = adaptive_thresholds
         ENGINES[tenant] = fresh
     return ENGINES[tenant]
 
@@ -213,6 +228,12 @@ class TransactionEvent(BaseModel):
     device_changed_hours_ago: float | None = None
     sim_swap_suspected: bool = False
     sensitive_reference: str | None = None  # stored encrypted only (v0.6)
+    # Deepfake / voice-approval detector inputs (v0.9 simulation)
+    approval_channel: str = "app"  # app | voice | video
+    voice_clone_probability: float | None = None
+    voice_liveness_score: float | None = None
+    video_liveness_score: float | None = None
+    lip_sync_mismatch: bool = False
 
 
 class BeneficiaryCheck(BaseModel):
@@ -261,8 +282,8 @@ def security_status() -> dict:
 
 @app.get("/api/v1/health")
 def health() -> dict:
-    return {"status": "ok", "service": "bankshield-ai", "version": "0.8.0",
-            "phase": "1+2-final",
+    return {"status": "ok", "service": "bankshield-ai", "version": "0.9.0",
+            "phase": "4",
             "api_stability": "v1 frozen; additive changes only",
             "config": validate_config(),
             "multi_tenant": True, "default_tenant": DEFAULT_TENANT,
@@ -279,7 +300,13 @@ def health() -> dict:
             "database": {k: v for k, v in database_config().items()
                          if k != "url"},
             "feedback_adjusted_rules": len(engine.weight_adjustments),
-            "security": security_status()}
+            "security": security_status(),
+            "adaptive": {"attackers": attacker_profiler.summary(),
+                         "thresholds_adapted": sum(
+                             1 for t in adaptive_thresholds.all_thresholds()
+                             if t["adapted"]),
+                         "federated_round": federated.status()["round"],
+                         "playbooks": playbook_engine.summary()}}
 
 
 @app.get("/api/v1/ready")
@@ -289,7 +316,7 @@ def ready() -> dict:
               "database": bool(database_config()),
               "audit_chain": store.verify_audit_chain().get("valid", True)}
     return {"ready": all(checks.values()), "checks": checks,
-            "version": "0.8.0", "phase": "1+2-final", "data": "synthetic only"}
+            "version": "0.9.0", "phase": "4", "data": "synthetic only"}
 
 
 @app.get("/api/v1/config/validate")
@@ -328,11 +355,18 @@ def score_login(event: LoginEvent,
         sim_changed_hours_ago=event.sim_changed_hours_ago,
         device_changed_hours_ago=event.device_changed_hours_ago,
         sim_swap_suspected=event.sim_swap_suspected)
+    actor = attacker_profiler.observe(
+        tenant_id=tenant, ip=event.ip, device_id=event.device_id,
+        account_id=event.account_id, signals=result.get("signals"),
+        decision=result.get("decision"), score=result.get("score", 0))
     _publish("login_scored", {"tenant_id": tenant, "account_id": event.account_id,
                               "score": result.get("score"),
                               "decision": result.get("decision")},
              webhook=result.get("decision") in ("HOLD", "BLOCK"))
-    return {"tenant_id": tenant, "account_id": event.account_id, **result}
+    return {"tenant_id": tenant, "account_id": event.account_id, **result,
+            "attacker_profile": actor,
+            "recommended_playbooks": playbook_engine.recommend(
+                result.get("signals", []), result.get("decision", "ALLOW"))}
 
 
 @app.post("/api/v1/transactions/score")
@@ -381,6 +415,13 @@ def score_transaction(event: TransactionEvent,
               "score": result["score"], "decision": result["decision"],
               "signals": [sig["rule"] for sig in result["signals"]]},
              webhook=result["decision"] in ("HOLD", "BLOCK"))
+    actor = attacker_profiler.observe(
+        tenant_id=tenant, ip=event.ip, device_id=event.device_id,
+        account_id=event.from_account, signals=result["signals"],
+        decision=result["decision"], score=result["score"],
+        channel=data["channel"])
+    recommended = playbook_engine.recommend(result["signals"],
+                                            result["decision"])
     notification = render_notification(result["decision"], event.amount,
                                        event.transaction_id)
     return {"tenant_id": tenant, "transaction_id": event.transaction_id, **result,
@@ -388,7 +429,9 @@ def score_transaction(event: TransactionEvent,
             "sensitive_reference": (
                 {"stored": "encrypted", "masked": mask(event.sensitive_reference)}
                 if event.sensitive_reference else None),
-            "customer_notification_preview": notification}
+            "customer_notification_preview": notification,
+            "attacker_profile": actor,
+            "recommended_playbooks": recommended}
 
 
 @app.post("/api/v1/beneficiaries/check")
@@ -458,6 +501,10 @@ def alert_action(alert_id: int, body: AlertAction,
     if updated is None:
         raise HTTPException(404, "alert not found")
     feedback = store.apply_feedback(alert_id, body.action, body.actor)
+    if body.action in ("confirm_fraud", "release"):
+        adaptive_thresholds.feedback(
+            tenant_id=updated.get("tenant_id") or DEFAULT_TENANT,
+            channel="net_banking", outcome=body.action, actor=body.actor)
     if feedback:
         for tenant_engine in ENGINES.values():
             tenant_engine.weight_adjustments = store.signal_adjustments()
@@ -645,7 +692,7 @@ def webhook_status() -> dict:
 @app.post("/api/v1/webhooks/test", dependencies=[Depends(require_role("admin"))])
 def webhook_test() -> dict:
     result = webhooks.send_with_retry("webhook_test",
-                           {"service": "bankshield-ai", "version": "0.8.0",
+                           {"service": "bankshield-ai", "version": "0.9.0",
                             "data": "synthetic only"})
     store.record_webhook("webhook_test", result)
     if result.get("dead_letter"):
@@ -1065,3 +1112,234 @@ def backup_import(body: BackupImport) -> dict:
         tenant_engine.weight_adjustments = store.signal_adjustments()
     _publish("backup_imported", {"total_rows": result["total_rows"]})
     return result
+
+
+# --- v0.9 Phase 4: adaptive AI defence ---
+class ThresholdFeedback(BaseModel):
+    tenant_id: str | None = None
+    channel: str = "net_banking"
+    outcome: str  # confirm_fraud | release
+    actor: str = "analyst"
+
+
+class VoiceApprovalCheck(BaseModel):
+    approval_channel: str = "voice"  # voice | video | app
+    voice_clone_probability: float | None = None
+    voice_liveness_score: float | None = None
+    video_liveness_score: float | None = None
+    lip_sync_mismatch: bool = False
+    amount: float = 0
+
+
+class ChatbotGuardCheck(BaseModel):
+    tenant_id: str | None = None
+    text: str
+    session_risk: int = 0
+    account_id: str | None = None
+    ip: str | None = None
+    device_id: str | None = None
+
+
+class FederatedUpdate(BaseModel):
+    tenant_id: str
+    weight_deltas: dict[str, float]
+    sample_count: int
+    epsilon: float = 1.0
+
+
+class PlaybookRunCreate(BaseModel):
+    tenant_id: str | None = None
+    playbook: str
+    account_id: str | None = None
+    signals: list[dict] = []
+    requested_by: str = "system"
+
+
+class PlaybookDecision(BaseModel):
+    actor: str = "analyst"
+
+
+@app.get("/api/v1/adaptive/status", dependencies=[Depends(require_role("viewer"))])
+def adaptive_status() -> dict:
+    return {"phase": "4", "version": "0.9.0",
+            "attackers": attacker_profiler.summary(),
+            "thresholds": adaptive_thresholds.all_thresholds(),
+            "federated": federated.status(),
+            "playbooks": playbook_engine.summary(),
+            "data": "synthetic only",
+            "honest_scope": "detector inputs simulated; no real voice/video "
+                            "model, no real bank data"}
+
+
+@app.get("/api/v1/adaptive/attackers", dependencies=[Depends(require_role("viewer"))])
+def adaptive_attackers(x_tenant_id: str | None = Header(default=None)) -> list:
+    return attacker_profiler.profiles(
+        tenant_of(x_tenant_id) if x_tenant_id else None)
+
+
+@app.get("/api/v1/adaptive/thresholds")
+def adaptive_thresholds_list(channel: str = "net_banking",
+                             x_tenant_id: str | None = Header(default=None)) -> dict:
+    tenant = tenant_of(x_tenant_id)
+    return {"current": adaptive_thresholds.thresholds(
+                tenant, normalize_channel(channel)),
+            "all": adaptive_thresholds.all_thresholds()}
+
+
+@app.post("/api/v1/adaptive/thresholds/feedback",
+          dependencies=[Depends(require_role("analyst"))])
+def adaptive_threshold_feedback(body: ThresholdFeedback,
+                                x_tenant_id: str | None = Header(default=None)) -> dict:
+    tenant = tenant_of(x_tenant_id, body.tenant_id)
+    try:
+        result = adaptive_thresholds.feedback(
+            tenant_id=tenant, channel=normalize_channel(body.channel),
+            outcome=body.outcome, actor=body.actor)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    store.audit_entry(body.actor, "adaptive_threshold_feedback",
+                      f"tenant:{tenant}", f"{body.channel} {body.outcome}")
+    _publish("adaptive_threshold_feedback",
+             {"tenant_id": tenant, "channel": body.channel,
+              "outcome": body.outcome, "moved": result["moved"]})
+    return result
+
+
+@app.post("/api/v1/adaptive/deepfake/assess")
+def deepfake_assess(body: VoiceApprovalCheck) -> dict:
+    return assess_voice_approval(**body.model_dump())
+
+
+@app.post("/api/v1/chatbot/guard")
+def chatbot_guard(body: ChatbotGuardCheck,
+                  x_tenant_id: str | None = Header(default=None)) -> dict:
+    tenant = tenant_of(x_tenant_id, body.tenant_id)
+    result = guard_chatbot_input(body.text, session_risk=body.session_risk)
+    actor = None
+    if not result["chatbot_action_allowed"]:
+        actor = attacker_profiler.observe(
+            tenant_id=tenant, ip=body.ip, device_id=body.device_id,
+            account_id=body.account_id,
+            signals=[{"rule": "prompt_injection_guard_block"}],
+            decision="BLOCK", score=result["risk_score"], channel="chatbot")
+        _publish("chatbot_guard_block",
+                 {"tenant_id": tenant, "risk_score": result["risk_score"],
+                  "categories": [c["category"] for c in result["categories"]]},
+                 webhook=True)
+    return {"tenant_id": tenant, **result, "attacker_profile": actor,
+            "recommended_playbooks": playbook_engine.recommend(
+                [{"rule": "prompt_injection_guard_block"}])
+            if not result["chatbot_action_allowed"] else []}
+
+
+@app.get("/api/v1/federated/status", dependencies=[Depends(require_role("viewer"))])
+def federated_status() -> dict:
+    return federated.status()
+
+
+@app.post("/api/v1/federated/updates",
+          dependencies=[Depends(require_role("analyst"))])
+def federated_submit(body: FederatedUpdate) -> dict:
+    tenant = tenant_of(None, body.tenant_id)
+    try:
+        return federated.submit(tenant_id=tenant,
+                                weight_deltas=body.weight_deltas,
+                                sample_count=body.sample_count,
+                                epsilon=body.epsilon)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@app.post("/api/v1/federated/aggregate",
+          dependencies=[Depends(require_role("admin"))])
+def federated_aggregate() -> dict:
+    result = federated.aggregate()
+    _publish("federated_aggregate",
+             {"aggregated": result.get("aggregated"),
+              "round": result.get("round")})
+    return result
+
+
+@app.post("/api/v1/federated/simulate",
+          dependencies=[Depends(require_role("admin"))])
+def federated_simulate(tenants: int = 4) -> dict:
+    result = federated.simulate(tenants)
+    _publish("federated_simulate", {"round": result.get("round"),
+                                    "tenants": result.get("tenants")})
+    return result
+
+
+@app.get("/api/v1/graph/risk-propagation")
+def graph_risk_propagation(
+        x_tenant_id: str | None = Header(default=None)) -> dict:
+    tenant = tenant_of(x_tenant_id)
+    return {"tenant_id": tenant,
+            **engine_for(tenant).graph.risk_propagation()}
+
+
+@app.get("/api/v1/playbooks", dependencies=[Depends(require_role("viewer"))])
+def list_playbooks() -> dict:
+    return {"playbooks": [{"name": name, **book}
+                          for name, book in PLAYBOOKS.items()],
+            "approval_required": True,
+            "note": "recommendation automatic, execution needs analyst "
+                    "approval; actions simulated"}
+
+
+@app.get("/api/v1/playbooks/runs", dependencies=[Depends(require_role("viewer"))])
+def list_playbook_runs(x_tenant_id: str | None = Header(default=None)) -> list:
+    return playbook_engine.runs(
+        tenant_of(x_tenant_id) if x_tenant_id else None)
+
+
+@app.post("/api/v1/playbooks/runs",
+          dependencies=[Depends(require_role("analyst"))])
+def create_playbook_run(body: PlaybookRunCreate,
+                        x_tenant_id: str | None = Header(default=None)) -> dict:
+    tenant = tenant_of(x_tenant_id, body.tenant_id)
+    try:
+        run = playbook_engine.create_run(
+            playbook=body.playbook, tenant_id=tenant,
+            account_id=body.account_id, signals=body.signals,
+            requested_by=body.requested_by)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    store.audit_entry(body.requested_by, "playbook_run_created",
+                      f"playbook:{run['run_id']}", body.playbook)
+    _publish("playbook_run_created",
+             {"run_id": run["run_id"], "playbook": body.playbook,
+              "tenant_id": tenant})
+    return run
+
+
+@app.post("/api/v1/playbooks/runs/{run_id}/approve",
+          dependencies=[Depends(require_role("analyst"))])
+def approve_playbook_run(run_id: str, body: PlaybookDecision) -> dict:
+    try:
+        run = playbook_engine.decide(run_id, approve=True, actor=body.actor)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc))
+    if run is None:
+        raise HTTPException(404, "playbook run not found")
+    store.audit_entry(body.actor, "playbook_run_approved",
+                      f"playbook:{run_id}", run["playbook"])
+    _publish("playbook_run_approved", {"run_id": run_id,
+                                       "playbook": run["playbook"]},
+             webhook=True)
+    return run
+
+
+@app.post("/api/v1/playbooks/runs/{run_id}/reject",
+          dependencies=[Depends(require_role("analyst"))])
+def reject_playbook_run(run_id: str, body: PlaybookDecision) -> dict:
+    try:
+        run = playbook_engine.decide(run_id, approve=False, actor=body.actor)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc))
+    if run is None:
+        raise HTTPException(404, "playbook run not found")
+    store.audit_entry(body.actor, "playbook_run_rejected",
+                      f"playbook:{run_id}", run["playbook"])
+    _publish("playbook_run_rejected", {"run_id": run_id,
+                                       "playbook": run["playbook"]})
+    return run

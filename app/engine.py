@@ -13,9 +13,12 @@ from .anomaly import IsolationForestLite, baseline_samples, txn_features
 from .geo import geo_velocity
 from .channels import channel_profile, cooling_enforcement, normalize_channel
 from .graph import MuleGraph
+from .adaptive import AdaptiveThresholds, assess_voice_approval
 
-RULE_VERSION = "4.0.0"  # v0.8 Phase 1 Final
+RULE_VERSION = "5.0.0"  # v0.9 Phase 4 adaptive AI defence
 RULE_CHANGELOG = {
+    "5.0.0": "Phase 4: adaptive thresholds, attacker profiling, deepfake/voice "
+             "signals, prompt-injection guard, graph risk propagation, playbooks",
     "4.0.0": "Phase 1 Final: weak-signal tuning (time/new-payee/velocity/amount), "
              "false-positive guardrails, per-decision explainability report",
     "3.0.0": "Phase 3: channels, SIM-swap, customer risk, multi-tenant",
@@ -23,7 +26,8 @@ RULE_CHANGELOG = {
     "1.0.0": "Phase 1: maker-checker, velocity, structuring, bot/AI signals",
 }
 CRITICAL_RULES = {"maker_checker_same_device","maker_checker_same_ip",
-    "deepfake_approval_suspected","threat_intel_blocklisted_ip",
+    "deepfake_approval_suspected","voice_clone_suspected",
+    "voice_liveness_failed","threat_intel_blocklisted_ip",
     "channel_limit_exceeded","beneficiary_cooling_period",
     "sim_swap_suspected","credential_stuffing_bot"}
 
@@ -153,6 +157,12 @@ class TxnEvent:
     sim_changed_hours_ago: float | None = None  # SIM-swap signal (v0.5)
     device_changed_hours_ago: float | None = None
     sim_swap_suspected: bool = False
+    # Deepfake / voice-approval detector inputs (v0.9 simulation)
+    approval_channel: str = "app"  # app | voice | video
+    voice_clone_probability: float | None = None
+    voice_liveness_score: float | None = None
+    video_liveness_score: float | None = None
+    lip_sync_mismatch: bool = False
 
 
 class VelocityTracker:
@@ -181,6 +191,9 @@ class RiskEngine:
         # Feedback-loop adjustments (bounded +-5, set from analyst decisions)
         self.weight_adjustments: dict[str, int] = {}
         self._anomaly_models: dict[str, IsolationForestLite] = {}
+        # Adaptive per-tenant/channel thresholds (v0.9); main shares one
+        # instance across tenant engines. Defaults = classic bands.
+        self.adaptive = AdaptiveThresholds()
 
     def _anomaly(self, txn, profile, count10, payees10) -> dict:
         model = self._anomaly_models.get(profile.account_id)
@@ -369,6 +382,24 @@ class RiskEngine:
             signals.append(Signal("deepfake_approval_suspected", 30,
                                   "Voice/video approval flagged as possible deepfake — human call-back required"))
             auto_hold = True
+        voice = assess_voice_approval(
+            approval_channel=txn.approval_channel,
+            voice_clone_probability=txn.voice_clone_probability,
+            voice_liveness_score=txn.voice_liveness_score,
+            video_liveness_score=txn.video_liveness_score,
+            lip_sync_mismatch=txn.lip_sync_mismatch, amount=txn.amount)
+        for vs in voice["signals"]:
+            signals.append(Signal(vs["rule"], vs["weight"], vs["detail"]))
+        if voice["auto_hold"]:
+            auto_hold = True
+        # Graph risk propagation (v0.9): payee near known mule shapes
+        propagated = self.graph.propagated_risk(txn.to_account)
+        if propagated >= 45:
+            signals.append(Signal("graph_risk_propagation", 18,
+                                  f"Payee carries propagated mule-network risk {propagated:.0f}/100"))
+        elif propagated >= 20:
+            signals.append(Signal("graph_risk_propagation", 10,
+                                  f"Payee is near mule-network shapes (propagated risk {propagated:.0f}/100)"))
         if txn.prompt_injection_attempt:
             signals.append(Signal("prompt_injection_attempt", 20,
                                   "Chatbot/API input contained a prompt-injection attempt in this session"))
@@ -421,6 +452,16 @@ class RiskEngine:
         signals += self._bot_signals(txn.api_requests_per_minute, txn.headless_browser)
 
         result = self._result(signals)
+        thresholds = self.adaptive.thresholds(txn.tenant_id, txn.channel)
+        result["decision"] = self.adaptive.decision(
+            result["score"], txn.tenant_id, txn.channel)
+        result["adaptive_thresholds"] = thresholds
+        result["explanation"]["summary"] = (
+            f"{result['decision']} at {result['score']}/100 "
+            f"(adaptive bands step-up {thresholds['step_up']}, "
+            f"hold {thresholds['hold']}, block {thresholds['block']})")
+        result["voice_approval"] = voice
+        result["graph_propagated_risk"] = round(propagated, 1)
         # Phase 1 Final false-positive guardrails: never punish a clearly
         # trusted pattern, and never escalate on one weak signal alone.
         # Critical/auto-hold signals are never dampened.
@@ -432,16 +473,16 @@ class RiskEngine:
                         or txn.to_account in profile.known_beneficiaries)
                    and profile.usual_hour_start <= hour <= profile.usual_hour_end
                    and txn.amount <= max(2 * profile.median_amount, 10_000))
-        if trusted and result["score"] > 39:
+        if trusted and result["score"] > thresholds["step_up"] - 1:
             guardrails.append("trusted_pattern_cap: known device/payee, usual "
                               "hours, near-median amount — capped at ALLOW band")
-            result["score"] = 39; result["decision"] = "ALLOW"
+            result["score"] = thresholds["step_up"] - 1; result["decision"] = "ALLOW"
         elif (not critical and signals
               and all(s.weight <= 15 for s in signals)
-              and result["score"] > 64):
+              and result["score"] > thresholds["hold"] - 1):
             guardrails.append("weak_signals_only_cap: only weak signals, no "
                               "critical signal — capped at STEP_UP, never HOLD")
-            result["score"] = 64; result["decision"] = "STEP_UP"
+            result["score"] = thresholds["hold"] - 1; result["decision"] = "STEP_UP"
         result["guardrails_applied"] = guardrails
         result["explanation"]["guardrails_applied"] = guardrails
         if guardrails:
@@ -456,7 +497,7 @@ class RiskEngine:
         if auto_hold and result["decision"] in ("ALLOW", "STEP_UP"):
             result["decision"] = "HOLD"
             result["auto_hold"] = True
-            result["score"] = max(result["score"], 65)
+            result["score"] = max(result["score"], thresholds["hold"])
         else:
             result["auto_hold"] = auto_hold
 

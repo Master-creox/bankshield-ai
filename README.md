@@ -58,6 +58,7 @@ BankShield AI watches that behaviour.
 | **Audit hash chain (v0.6)** | Every audit entry hash-linked to the previous; tamper/delete detection via verify endpoint |
 | **Backup/restore (v0.6)** | Checksummed JSON export/import, tampered backup refused, vault stays encrypted |
 | **Pentest checklist (v0.6)** | `docs/pentest-checklist.md` — authorized own-deployment testing only, automated in tests |
+| **Adaptive AI defence (Phase 4 v0.9)** | Attacker behaviour profiling (hashed fingerprints, tactic classification), adaptive per-tenant/channel thresholds, deepfake/voice-approval risk simulation, banking-chatbot prompt-injection guard, privacy-preserving federated-learning simulation, graph risk propagation, response playbooks with analyst approval, red-team simulation scenarios |
 | **Phase 1+2 Final (v0.8)** | Rule v4.0.0 tuning, false-positive guardrails, explainability report, rule versioning endpoint, SSE resume/replay, webhook retry + dead-letter, incident completeness, dashboard reconnect |
 | **Phase 3 Final (v0.7)** | API v1 stability freeze, `pyproject.toml` package-ready (not PyPI-published), `bankshield` CLI, config validation, `/ready`, graceful errors, request tracing, docs pages, load test |
 
@@ -101,7 +102,7 @@ python -m venv .venv
 # Dashboard: http://localhost:8000/   API docs: http://localhost:8000/docs
 ```
 
-Run tests (84 tests):
+Run tests (115 tests):
 
 ```bash
 .venv/bin/python -m pytest -q
@@ -194,6 +195,21 @@ POST /api/v1/sessions/verify        verify signed session token
 POST /api/v1/sessions/revoke        revoke session (admin)
 GET  /api/v1/security/backup/export checksummed backup JSON (admin)
 POST /api/v1/security/backup/import restore backup, checksum verified (admin)
+GET  /api/v1/adaptive/status        Phase 4 adaptive defence status (viewer)
+GET  /api/v1/adaptive/attackers     attacker behaviour profiles (viewer)
+GET  /api/v1/adaptive/thresholds    per-tenant/channel decision bands
+POST /api/v1/adaptive/thresholds/feedback  analyst outcome adapts bands (analyst)
+POST /api/v1/adaptive/deepfake/assess  voice/video approval risk simulation
+POST /api/v1/chatbot/guard          prompt-injection guard for chatbot input
+GET  /api/v1/federated/status       federated simulation status (viewer)
+POST /api/v1/federated/updates      submit aggregate deltas only (analyst)
+POST /api/v1/federated/aggregate    aggregate cohort with noise (admin)
+POST /api/v1/federated/simulate     synthetic federated round (admin)
+GET  /api/v1/graph/risk-propagation mule risk propagated to neighbours
+GET  /api/v1/playbooks              response playbooks (viewer)
+POST /api/v1/playbooks/runs         create run, pending approval (analyst)
+POST /api/v1/playbooks/runs/{id}/approve  approve + simulated execution (analyst)
+POST /api/v1/playbooks/runs/{id}/reject   reject run (analyst)
 ```
 
 Example response:
@@ -248,14 +264,19 @@ config included.
 - [x] Phase 1+2 Final (v0.8.0) — guardrails + explainability + rule
       versioning, SSE resume, webhook retry/dead-letter, incident
       completeness, 100 tests
-- [ ] Phase 4 — Gradient-boosting assist on synthetic labelled data
+- [x] Phase 4 (v0.9.0) — Adaptive AI defence: attacker profiling,
+      adaptive thresholds, deepfake/voice guard, chatbot prompt-injection
+      guard, federated-learning simulation, graph risk propagation,
+      analyst-approved playbooks, red-team scenarios, 115 tests
 - [ ] Phase 5 — Live demo deploy verification + hardening
 
 ## Limitations (honest list)
 
 - Synthetic data ≠ real fraud. Real attackers adapt; real bank data is noisier.
 - AI-attack flags (deepfake, prompt injection) are *inputs* in this prototype —
-  a real deployment needs detector services feeding them.
+  a real deployment needs detector services feeding them. Phase 4 voice/
+  video and federated learning are transparent simulations, not trained
+  models; playbook actions are simulated and need analyst approval.
 - False positives hurt real customers, hence hold/step-up before block.
 - No real bank integration is attempted without authorisation.
 
