@@ -1,4 +1,4 @@
-"""BankShield AI — FastAPI core (Phase 1 MVP).
+"""BankShield AI — FastAPI core (v0.2).
 
 Defensive prototype. Synthetic data only. No real bank system is
 connected, scanned or touched.
@@ -8,17 +8,23 @@ from __future__ import annotations
 import os
 from datetime import datetime, timezone
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
 from .dashboard import DASHBOARD_HTML
 from .engine import AccountProfile, RiskEngine, TxnEvent
-from .generator import corporate_profile, retail_profile, run_demo
+from .generator import (SCENARIOS, corporate_profile, retail_profile,
+                        run_all_scenarios, run_demo)
+from .security import (TokenBucketLimiter, api_key_configured,
+                       rate_limit_middleware, require_api_key)
 from .store import Store
 
-app = FastAPI(title="BankShield AI", version="0.1.0",
+app = FastAPI(title="BankShield AI", version="0.2.0",
               description="Real-time bank fraud firewall prototype — synthetic data only.")
+app.state.rate_limiter = TokenBucketLimiter(
+    int(os.environ.get("BANKSHIELD_RATE_LIMIT_PER_MIN", "300")))
+rate_limit_middleware(app, app.state.rate_limiter)
 
 engine = RiskEngine()
 store = Store(os.environ.get("BANKSHIELD_DB", ":memory:"))
@@ -90,8 +96,10 @@ class MakerCheckerCheck(BaseModel):
 
 
 class AlertAction(BaseModel):
-    action: str  # release | confirm_fraud | freeze
+    action: str  # release | confirm_fraud | freeze | assign | escalate | note
     actor: str = "analyst"
+    assignee: str | None = None
+    note: str | None = None
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -101,8 +109,10 @@ def dashboard() -> str:
 
 @app.get("/api/v1/health")
 def health() -> dict:
-    return {"status": "ok", "service": "bankshield-ai", "version": "0.1.0",
-            "data": "synthetic only", "prototype": True}
+    return {"status": "ok", "service": "bankshield-ai", "version": "0.2.0",
+            "data": "synthetic only", "prototype": True,
+            "admin_auth_enabled": api_key_configured(),
+            "rate_limit_per_min": app.state.rate_limiter.limit}
 
 
 @app.post("/api/v1/events/login")
@@ -127,6 +137,9 @@ def score_transaction(event: TransactionEvent) -> dict:
     result = engine.score_transaction(txn, profile_for(event.from_account))
     store.save_decision(event.transaction_id, event.from_account, event.amount,
                         result["score"], result["decision"], result["signals"])
+    if result["decision"] == "ALLOW":
+        profile_for(event.from_account).learn(
+            event.amount, txn.ts.hour, event.device_id, event.to_account)
     return {"transaction_id": event.transaction_id, **result}
 
 
@@ -160,37 +173,55 @@ def verify_maker_checker(check: MakerCheckerCheck) -> dict:
             "action": "AUTO_HOLD" if violations else "ALLOW"}
 
 
-@app.get("/api/v1/alerts")
+@app.get("/api/v1/alerts", dependencies=[Depends(require_api_key)])
 def list_alerts(status: str | None = None) -> list:
     return store.alerts(status)
 
 
-@app.post("/api/v1/alerts/{alert_id}/action")
+@app.get("/api/v1/alerts/{alert_id}", dependencies=[Depends(require_api_key)])
+def alert_detail(alert_id: int) -> dict:
+    alert = store.alert_detail(alert_id)
+    if alert is None:
+        raise HTTPException(404, "alert not found")
+    return alert
+
+
+@app.post("/api/v1/alerts/{alert_id}/action",
+          dependencies=[Depends(require_api_key)])
 def alert_action(alert_id: int, body: AlertAction) -> dict:
-    if body.action not in ("release", "confirm_fraud", "freeze"):
-        raise HTTPException(422, "action must be release, confirm_fraud or freeze")
-    updated = store.alert_action(alert_id, body.action, body.actor)
+    if body.action not in ("release", "confirm_fraud", "freeze",
+                           "assign", "escalate", "note"):
+        raise HTTPException(422, "unknown alert action")
+    try:
+        updated = store.alert_action(alert_id, body.action, body.actor,
+                                     assignee=body.assignee, note=body.note)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc))
     if updated is None:
         raise HTTPException(404, "alert not found")
     return updated
+
+
+@app.get("/api/v1/audit", dependencies=[Depends(require_api_key)])
+def audit_log(limit: int = 50) -> list:
+    return store.audit(min(limit, 200))
 
 
 @app.get("/api/v1/accounts/{account_id}/risk")
 def account_risk(account_id: str) -> dict:
     profile = profile_for(account_id)
     recent = [d for d in store.recent_decisions(100) if d["account_id"] == account_id][:10]
-    return {"account_id": account_id, "type": profile.account_type,
-            "median_amount": profile.median_amount,
-            "daily_amount_norm": profile.daily_amount_norm,
-            "recent_decisions": recent}
+    return {**profile.summary(), "recent_decisions": recent}
 
 
 @app.get("/api/v1/graph/mule-suspects")
 def mule_suspects() -> list:
-    return [{"payee_account": payee, "distinct_senders": len(senders)}
-            for payee, senders in sorted(engine.payee_senders.items(),
-                                         key=lambda kv: -len(kv[1]))
-            if len(senders) >= 5]
+    return engine.graph.suspects()
+
+
+@app.get("/api/v1/graph/summary")
+def graph_summary() -> dict:
+    return engine.graph.summary()
 
 
 @app.get("/api/v1/stats")
@@ -198,12 +229,17 @@ def stats() -> dict:
     return store.stats()
 
 
+@app.get("/api/v1/stats/series")
+def stats_series() -> dict:
+    return store.series()
+
+
 @app.get("/api/v1/decisions")
 def decisions(limit: int = 20) -> list:
     return store.recent_decisions(min(limit, 100))
 
 
-@app.post("/api/v1/demo/run")
+@app.post("/api/v1/demo/run", dependencies=[Depends(require_api_key)])
 def demo_run() -> dict:
     """Run the 1,113-transaction synthetic attack replay on a fresh engine
     and record a sample of decisions for the dashboard."""
@@ -218,3 +254,22 @@ def demo_run() -> dict:
         store.save_decision(txn.transaction_id, txn.from_account, txn.amount,
                             r["score"], r["decision"], r["signals"])
     return result
+
+
+@app.get("/api/v1/scenarios")
+def list_scenarios() -> dict:
+    return {"scenarios": sorted(SCENARIOS), "data": "synthetic only"}
+
+
+@app.post("/api/v1/scenarios/run", dependencies=[Depends(require_api_key)])
+def scenarios_run() -> dict:
+    return run_all_scenarios()
+
+
+@app.post("/api/v1/scenarios/{name}/run",
+          dependencies=[Depends(require_api_key)])
+def scenario_run(name: str) -> dict:
+    fn = SCENARIOS.get(name)
+    if fn is None:
+        raise HTTPException(404, f"unknown scenario; choose from {sorted(SCENARIOS)}")
+    return fn(RiskEngine())

@@ -5,10 +5,14 @@ details. No black-box decisions: an analyst can always see *why*.
 """
 from __future__ import annotations
 
+import statistics
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
-RULE_VERSION = "1.0.0"
+from .anomaly import IsolationForestLite, baseline_samples, txn_features
+from .graph import MuleGraph
+
+RULE_VERSION = "2.0.0"
 
 # Decision bands (blueprint section 4.6)
 BANDS = [(85, "BLOCK"), (65, "HOLD"), (40, "STEP_UP"), (0, "ALLOW")]
@@ -44,6 +48,39 @@ class AccountProfile:
     known_devices: set = field(default_factory=set)
     known_beneficiaries: set = field(default_factory=set)
     dormant_days: int = 0
+    # Learned behaviour (v0.2): updated only from ALLOWed transactions,
+    # so an attack in progress cannot poison the baseline quickly.
+    observed_amounts: list = field(default_factory=list)
+    observed_hours: list = field(default_factory=list)
+    learned_transactions: int = 0
+
+    def learn(self, amount: float, hour: int, device_id: str | None = None,
+              beneficiary: str | None = None) -> None:
+        self.observed_amounts.append(amount)
+        self.observed_amounts = self.observed_amounts[-500:]
+        self.observed_hours.append(hour)
+        self.observed_hours = self.observed_hours[-500:]
+        self.learned_transactions += 1
+        if len(self.observed_amounts) >= 10:
+            self.median_amount = float(statistics.median(self.observed_amounts))
+            daily = sorted(self.observed_amounts)[int(0.95 * (len(self.observed_amounts) - 1))]
+            self.daily_amount_norm = max(self.daily_amount_norm, daily * 3)
+        if device_id:
+            self.known_devices.add(device_id)
+        if beneficiary:
+            self.known_beneficiaries.add(beneficiary)
+
+    def summary(self) -> dict:
+        return {
+            "account_id": self.account_id, "type": self.account_type,
+            "median_amount": round(self.median_amount, 2),
+            "daily_amount_norm": round(self.daily_amount_norm, 2),
+            "usual_hours": [self.usual_hour_start, self.usual_hour_end],
+            "known_devices": len(self.known_devices),
+            "known_beneficiaries": len(self.known_beneficiaries),
+            "learned_transactions": self.learned_transactions,
+            "dormant_days": self.dormant_days,
+        }
 
 
 @dataclass
@@ -95,6 +132,24 @@ class RiskEngine:
         self.velocity = VelocityTracker()
         self.payee_senders: dict[str, set] = {}  # mule fan-in tracking
         self.payee_first_seen: dict[str, datetime] = {}
+        self.graph = MuleGraph()
+        self._anomaly_models: dict[str, IsolationForestLite] = {}
+
+    def _anomaly(self, txn, profile, count10, payees10) -> dict:
+        model = self._anomaly_models.get(profile.account_id)
+        if model is None:
+            model = IsolationForestLite().fit(baseline_samples(
+                profile.median_amount, profile.daily_amount_norm,
+                profile.usual_hour_start, profile.usual_hour_end))
+            self._anomaly_models[profile.account_id] = model
+        features = txn_features(
+            amount=txn.amount, median_amount=profile.median_amount,
+            daily_norm=profile.daily_amount_norm, hour=txn.ts.hour,
+            hour_start=profile.usual_hour_start, hour_end=profile.usual_hour_end,
+            count_10m=count10, payees_10m=payees10,
+            beneficiary_added_minutes_ago=txn.beneficiary_added_minutes_ago,
+            session_risk=txn.session_risk)
+        return model.score(features)
 
     # ------------------------------------------------------------------ login
     def score_login(self, *, account_id: str, profile: AccountProfile, device_id: str,
@@ -215,6 +270,23 @@ class RiskEngine:
             signals.append(Signal("dormant_account_wakeup", 15,
                                   f"Account dormant {profile.dormant_days} days, suddenly sending money out"))
 
+        # ML-style anomaly assist (isolation forest, capped contribution)
+        anomaly = self._anomaly(txn, profile, count10, len(payees_10m))
+        if anomaly["anomaly_score"] >= 55:
+            weight = min(18, round((anomaly["anomaly_score"] - 45) / 55 * 18))
+            top = ", ".join(f["feature"] for f in anomaly["top_features"]) or "behaviour pattern"
+            signals.append(Signal("ml_anomaly", weight,
+                                  f"Isolation-forest anomaly {anomaly['anomaly_score']}/100 vs account baseline (unusual: {top})"))
+
+        # Mule graph: rapid pass-through + fan-out burst
+        passthrough = self.graph.rapid_pass_through(txn.from_account, txn.amount, txn.ts)
+        if passthrough:
+            signals.append(Signal("mule_rapid_pass_through", 18,
+                                  f"Received Rs.{passthrough['received_inr']:,} and sending Rs.{passthrough['sending_inr']:,} within {passthrough['window_minutes']} minutes (pass-through mule pattern)"))
+        if self.graph.fan_out(txn.from_account) >= 10:
+            signals.append(Signal("mule_fan_out", 12,
+                                  f"Sender already paid {self.graph.fan_out(txn.from_account)} distinct payees (fan-out)"))
+
         # AI-attack flags
         if txn.deepfake_approval_suspected:
             signals.append(Signal("deepfake_approval_suspected", 30,
@@ -226,6 +298,7 @@ class RiskEngine:
         signals += self._bot_signals(txn.api_requests_per_minute, txn.headless_browser)
 
         result = self._result(signals)
+        result["anomaly"] = anomaly
         if auto_hold and result["decision"] in ("ALLOW", "STEP_UP"):
             result["decision"] = "HOLD"
             result["auto_hold"] = True
@@ -237,6 +310,8 @@ class RiskEngine:
         self.velocity.record(txn.from_account, txn.ts, txn.amount, txn.to_account)
         self.payee_senders.setdefault(txn.to_account, set()).add(txn.from_account)
         self.payee_first_seen.setdefault(txn.to_account, txn.ts)
+        self.graph.record(txn.from_account, txn.to_account, txn.amount, txn.ts,
+                          device=txn.device_id or txn.maker_device, ip=txn.ip)
         return result
 
     def _bot_signals(self, rpm: int, headless: bool) -> list[Signal]:

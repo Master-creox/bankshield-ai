@@ -118,3 +118,114 @@ def run_demo(engine: RiskEngine | None = None) -> dict:
                            "blocked": normal_blocked},
         "data": "synthetic only — no real bank or customer data",
     }
+
+
+# ------------------------------------------------------------ v0.2 scenarios
+def scenario_credential_stuffing(engine: RiskEngine | None = None) -> dict:
+    """AI-bot credential stuffing: one IP tries 60 accounts, then logs in."""
+    engine = engine or RiskEngine()
+    profile = retail_profile()
+    result = engine.score_login(
+        account_id=profile.account_id, profile=profile,
+        device_id="bot-device-1", ip="198.51.100.9", country="RU",
+        failed_attempts_10m=14, distinct_accounts_from_ip_10m=60,
+        otp_requests_10m=6, api_requests_per_minute=600, headless_browser=True)
+    return {"scenario": "credential_stuffing", "decision": result["decision"],
+            "score": result["score"], "signals": result["signals"],
+            "data": "synthetic only"}
+
+
+def scenario_deepfake_approval(engine: RiskEngine | None = None) -> dict:
+    """Deepfake voice approval for a large corporate transfer -> auto-hold."""
+    engine = engine or RiskEngine()
+    txn = TxnEvent(
+        transaction_id="DF-0001", from_account=CORP_ACCOUNT, to_account="VENDOR-99",
+        amount=2_500_000, ts=datetime(2026, 12, 29, 11, 0, tzinfo=timezone.utc),
+        beneficiary_added_minutes_ago=20, deepfake_approval_suspected=True,
+        maker_id="maker-01", checker_id="checker-01",
+        maker_device="device-maker-01", checker_device="device-checker-01",
+        approval_seconds=45)
+    result = engine.score_transaction(txn, corporate_profile())
+    return {"scenario": "deepfake_approval", "decision": result["decision"],
+            "score": result["score"], "auto_hold": result["auto_hold"],
+            "signals": result["signals"], "data": "synthetic only"}
+
+
+def scenario_prompt_injection(engine: RiskEngine | None = None) -> dict:
+    """Chatbot prompt injection in session, then a transfer attempt."""
+    engine = engine or RiskEngine()
+    txn = TxnEvent(
+        transaction_id="PI-0001", from_account="RETAIL-SYNTH-001",
+        to_account="NEW-PAYEE-7", amount=180_000,
+        ts=datetime(2026, 12, 29, 23, 40, tzinfo=timezone.utc),
+        beneficiary_added_minutes_ago=6, prompt_injection_attempt=True,
+        session_risk=20, api_requests_per_minute=180, headless_browser=True)
+    result = engine.score_transaction(txn, retail_profile())
+    return {"scenario": "prompt_injection", "decision": result["decision"],
+            "score": result["score"], "signals": result["signals"],
+            "data": "synthetic only"}
+
+
+def scenario_adaptive_fraud(engine: RiskEngine | None = None) -> dict:
+    """Adaptive AI fraud: varying amounts, many payees, amounts kept
+    moderate to dodge simple thresholds — behaviour still catches it."""
+    engine = engine or RiskEngine()
+    profile = corporate_profile()
+    base = datetime(2026, 12, 29, 3, 5, tzinfo=timezone.utc)
+    rng = random.Random(99)
+    results = []
+    for i in range(24):
+        txn = TxnEvent(
+            transaction_id=f"AD-{i+1:04d}", from_account=CORP_ACCOUNT,
+            to_account=f"ADAPT-PAYEE-{i % 12:02d}",
+            amount=rng.randint(140_000, 420_000),
+            ts=base + timedelta(seconds=35 * i),
+            beneficiary_added_minutes_ago=rng.randint(30, 300),
+            session_risk=15, api_requests_per_minute=rng.randint(40, 90))
+        results.append(engine.score_transaction(txn, profile))
+    counts = {d: sum(1 for r in results if r["decision"] == d)
+              for d in ("ALLOW", "STEP_UP", "HOLD", "BLOCK")}
+    first_flag = next((i + 1 for i, r in enumerate(results)
+                       if r["decision"] in ("HOLD", "BLOCK")), None)
+    return {"scenario": "adaptive_fraud", "transactions": len(results),
+            "decisions": counts, "first_hold_or_block_at": first_flag,
+            "final_signals": results[-1]["signals"], "data": "synthetic only"}
+
+
+def scenario_mule_network(engine: RiskEngine | None = None) -> dict:
+    """Mule network: 30 senders -> 3 collectors -> 1 consolidator -> out."""
+    engine = engine or RiskEngine()
+    base = datetime(2026, 12, 29, 12, 0, tzinfo=timezone.utc)
+    profile = retail_profile()
+    step = 0
+
+    def send(src, dst, amount):
+        nonlocal step
+        step += 1
+        txn = TxnEvent(f"MU-{step:04d}", src, dst, amount,
+                       base + timedelta(minutes=step),
+                       device_id="shared-mule-device", ip="198.51.100.50")
+        return engine.score_transaction(txn, profile)
+
+    for i in range(30):
+        send(f"VICTIM-{i:02d}", f"COLLECTOR-{i % 3}", 49_000)
+    for c in range(3):
+        send(f"COLLECTOR-{c}", "CONSOLIDATOR-1", 480_000)
+    send("CONSOLIDATOR-1", "EXIT-ACCOUNT", 1_400_000)
+    return {"scenario": "mule_network", "graph": engine.graph.summary(),
+            "top_suspects": engine.graph.suspects()[:5],
+            "data": "synthetic only"}
+
+
+SCENARIOS = {
+    "credential_stuffing": scenario_credential_stuffing,
+    "deepfake_approval": scenario_deepfake_approval,
+    "prompt_injection": scenario_prompt_injection,
+    "adaptive_fraud": scenario_adaptive_fraud,
+    "mule_network": scenario_mule_network,
+}
+
+
+def run_all_scenarios() -> dict:
+    return {"scenarios": {name: fn(RiskEngine()) for name, fn in SCENARIOS.items()},
+            "data": "synthetic only — no real bank or customer data"}

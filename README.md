@@ -32,6 +32,9 @@ BankShield AI watches that behaviour.
 | **Maker-checker integrity** | Same device/IP for maker + checker → **auto-hold**, instant approvals |
 | **Adaptive AI fraud** | Many payees + varying amounts in minutes, mule fan-in graph |
 | **AI-attack flags** | Deepfake-approval suspicion → auto-hold + call-back, prompt-injection attempts |
+| **ML anomaly (v0.2)** | Pure-stdlib isolation forest vs account baseline, capped assist signal with unusual-feature explanation |
+| **Mule graph (v0.2)** | Fan-in/fan-out, forwarding chains, rapid pass-through, shared device/IP infrastructure |
+| **Behaviour profiles (v0.2)** | Baselines learned only from ALLOWed transactions (attack cannot poison them quickly) |
 
 ## Response engine
 
@@ -59,9 +62,10 @@ maker-checker is a critical signal), **100% of the attempted ₹83.57 crore
 
 ## Screenshots
 
-Dashboard, demo-result and test-result screenshots are shared with the
-v0.1.0 release notes. Run the demo and open the dashboard locally to see
-the live black-gold SOC view.
+Dashboard, demo-result, AI-attack scenarios and test-result screenshots
+are shared with the release notes. Run the demo and open the dashboard
+locally to see the live black-gold SOC view with score-distribution and
+top-signal charts (auto-refresh, no external assets).
 
 ## Quickstart
 
@@ -72,11 +76,24 @@ python -m venv .venv
 # Dashboard: http://localhost:8000/   API docs: http://localhost:8000/docs
 ```
 
-Run tests:
+Run tests (28 tests):
 
 ```bash
 .venv/bin/python -m pytest -q
 ```
+
+Docker:
+
+```bash
+BANKSHIELD_API_KEY=<your-own-key> docker compose up --build
+# Dashboard: http://localhost:8000/
+```
+
+Admin endpoints (alerts, demo, scenarios, audit) require header
+`X-API-Key` when `BANKSHIELD_API_KEY` is set — never hardcode or share
+the key. Unset = local demo mode, and `/api/v1/health` reports
+`admin_auth_enabled: false` honestly. Every endpoint is rate-limited
+per IP (`BANKSHIELD_RATE_LIMIT_PER_MIN`, default 300).
 
 ## API
 
@@ -87,11 +104,19 @@ POST /api/v1/events/login           score a login attempt
 POST /api/v1/transactions/score     score + decision, with reasons
 POST /api/v1/beneficiaries/check    new-payee cooling / mule check
 POST /api/v1/maker-checker/verify   approval-pair integrity check
-GET  /api/v1/alerts                 SOC alert queue
-POST /api/v1/alerts/{id}/action     release / confirm_fraud / freeze
-GET  /api/v1/accounts/{id}/risk     account profile + recent decisions
-GET  /api/v1/graph/mule-suspects    mule fan-in suspects
-POST /api/v1/demo/run               1,113-transaction simulation
+GET  /api/v1/alerts                 SOC alert queue (admin)
+GET  /api/v1/alerts/{id}            alert detail + notes + SLA (admin)
+POST /api/v1/alerts/{id}/action     release/confirm_fraud/freeze/assign/escalate/note (admin)
+GET  /api/v1/accounts/{id}/risk     learned behaviour profile + recent decisions
+GET  /api/v1/graph/mule-suspects    mule-graph suspects with reasons
+GET  /api/v1/graph/summary          graph size + suspect count
+GET  /api/v1/stats/series           chart data (histogram, top signals)
+GET  /api/v1/audit                  analyst audit log (admin)
+POST /api/v1/demo/run               1,113-transaction simulation (admin)
+GET  /api/v1/scenarios              list AI-attack scenarios
+POST /api/v1/scenarios/run          run all scenarios (admin)
+POST /api/v1/scenarios/{name}/run   credential_stuffing / deepfake_approval /
+                                    prompt_injection / adaptive_fraud / mule_network
 ```
 
 Example response:
@@ -112,17 +137,20 @@ Example response:
 
 ## Architecture
 
-FastAPI core → explainable rule engine (velocity counters in memory,
-decisions/alerts/audit in SQLite) → black-gold SOC dashboard. Rules first;
-ML (Isolation Forest / gradient boosting) is planned as an *assist* signal,
-never the sole blocker. Full design: see the project blueprint.
+FastAPI core → explainable rule engine + pure-stdlib isolation-forest
+anomaly assist (capped, explained, never the sole blocker) + mule-graph
+analysis (velocity counters in memory, decisions/alerts/audit in SQLite)
+→ black-gold SOC dashboard with charts. API-key admin auth + per-IP rate
+limiting protect the prototype's own API. Docker support included.
 
 ## Roadmap
 
-- [x] Phase 1 — Core engine: login + transaction scoring, decisions, dashboard, tests
-- [ ] Phase 2 — Beneficiary cooling workflows, Redis velocity, analyst case view
-- [ ] Phase 3 — Mule graph visualisation, bot-guard edge middleware
-- [ ] Phase 4 — ML assist signal on synthetic labelled data
+- [x] Phase 1 (v0.1.0) — Core engine: login + transaction scoring, decisions, dashboard, tests
+- [x] v0.2.0 — Isolation-forest anomaly assist, mule graph, learned behaviour
+      profiles, alert workflow (assign/escalate/notes/SLA), admin API-key auth,
+      rate limiting, Docker, charts dashboard, 5 AI-attack scenarios, 28 tests
+- [ ] Phase 3 — Redis velocity, analyst case view, beneficiary cooling workflows
+- [ ] Phase 4 — Gradient-boosting assist on synthetic labelled data
 - [ ] Phase 5 — Live demo deploy + incident-report draft export
 
 ## Limitations (honest list)
