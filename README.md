@@ -59,9 +59,9 @@ maker-checker is a critical signal), **100% of the attempted ₹83.57 crore
 
 ## Screenshots
 
-![SOC Dashboard](screenshots/dashboard.png)
-![Demo result](screenshots/demo-result.png)
-![Test results](screenshots/test-results.png)
+Dashboard, demo-result and test-result screenshots are shared with the
+v0.1.0 release notes. Run the demo and open the dashboard locally to see
+the live black-gold SOC view.
 
 ## Quickstart
 
