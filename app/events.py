@@ -31,6 +31,21 @@ class EventBus:
     def history(self, limit: int = 50) -> list[dict]:
         with self._lock:
             return list(self._history)[-limit:]
+    def since(self, last_event_id: int) -> dict:
+        """Replay support (v0.8): events after last_event_id, with gap
+        detection when the client fell behind the retained history."""
+        with self._lock:
+            hist = list(self._history)
+            latest = self._seq
+        if not hist:
+            return {"events": [], "gap": False, "latest_id": latest}
+        oldest = hist[0]["id"]
+        gap = last_event_id < oldest - 1
+        return {"events": [e for e in hist if e["id"] > last_event_id],
+                "gap": gap, "oldest_id": oldest, "latest_id": latest}
+    @property
+    def latest_id(self) -> int:
+        with self._lock: return self._seq
     def subscribe(self) -> asyncio.Queue:
         q: asyncio.Queue = asyncio.Queue(maxsize=500)
         with self._lock: self._subscribers.add(q)

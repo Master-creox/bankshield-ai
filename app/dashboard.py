@@ -1,4 +1,4 @@
-"""Black-gold SOC dashboard v0.7 (Phase 3 Upgrade) (server-rendered, no external assets).
+"""Black-gold SOC dashboard v0.8 (Phase 1+2 Final) (server-rendered, no external assets).
 
 Charts from /api/v1/stats/series — no CDN, no tracking. Phase 2: SSE live
 feed, analyst alert actions wired to the API, incident export, webhook status.
@@ -7,7 +7,7 @@ feed, analyst alert actions wired to the API, incident export, webhook status.
 DASHBOARD_HTML = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BankShield AI — SOC Dashboard v0.7</title>
+<title>BankShield AI — SOC Dashboard v0.8</title>
 <style>
   body{background:#0a0a0c;color:#f5eeda;font-family:system-ui,Segoe UI,Roboto,sans-serif;margin:0;padding:24px}
   h1{color:#e8b93e;margin:0 0 4px} .sub{color:#b8ab8a;margin-bottom:20px}
@@ -33,7 +33,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
   #feed div{padding:6px 0;border-bottom:1px solid #ffffff14}
   .live{color:#7dd87d;font-weight:700}
 </style></head><body>
-<h1>🛡️ BankShield AI <span style="font-size:16px;color:#b8ab8a">v0.7 · Phase 3 Final</span></h1>
+<h1>🛡️ BankShield AI <span style="font-size:16px;color:#b8ab8a">v0.8 · Phase 1+2 Final</span></h1>
 <div class="sub">Real-time bank fraud firewall — defensive prototype · synthetic data only · paisa jaane se pehle transaction roko</div>
 <div class="cards" id="cards"></div>
 <div class="grid">
@@ -58,7 +58,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 <div class="grid">
   <div class="panel"><h3>Mule network graph (tenant-scoped)</h3><div id="graphviz" class="note">Loading graph…</div></div>
   <div class="panel"><h3>Payment channel risk profiles</h3><div id="channels" class="note">Loading channels…</div></div>
-  <div class="panel"><h3>🛡️ Enterprise security layers (v0.7)</h3><div id="security" class="note">Loading security status…</div>
+  <div class="panel"><h3>🛡️ Enterprise security layers (v0.8)</h3><div id="security" class="note">Loading security status…</div>
   <button class="small ghost" onclick="verifyChain()">Verify audit chain</button>
   <button class="small ghost" onclick="exportBackup()">⬇ Backup export</button></div>
 </div>
@@ -158,15 +158,22 @@ async function exportIncident(kind){
   const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
   a.download='bankshield-incident-report.'+kind; a.click();
 }
+let feedRetryMs=1000, lastEventId=0;
 function connectFeed(){
   const k=document.getElementById('apikey').value;
-  const src=new EventSource('/api/v1/events/stream'+(k?'?api_key='+encodeURIComponent(k):''));
+  const qs=new URLSearchParams();
+  if(k) qs.set('api_key',k);
+  if(lastEventId) qs.set('last_event_id',lastEventId);
+  const src=new EventSource('/api/v1/events/stream'+(qs.toString()?'?'+qs:''));
   const feed=document.getElementById('feed');
-  src.onopen=()=>{document.getElementById('livestate').textContent='● live (SSE)';};
-  src.onerror=()=>{document.getElementById('livestate').textContent='● reconnecting…';};
+  src.onopen=()=>{feedRetryMs=1000;document.getElementById('livestate').textContent='● live (SSE, resume id '+lastEventId+')';};
+  src.onerror=()=>{document.getElementById('livestate').textContent='● reconnecting in '+(feedRetryMs/1000)+'s…';
+    src.close(); setTimeout(connectFeed,feedRetryMs);
+    feedRetryMs=Math.min(feedRetryMs*2,30000);};
+  src.addEventListener('replay_gap',()=>{refresh();});
   ['transaction_scored','login_scored','alert_action','demo_run','webhook_test','case_created','case_action','case_alert_linked','threat_intel_imported','feedback_reset','waf_block','mfa_challenge','mfa_verified','vault_store','backup_imported'].forEach(t=>{
     src.addEventListener(t,ev=>{
-      const e=JSON.parse(ev.data);
+      const e=JSON.parse(ev.data); if(e.id) lastEventId=Math.max(lastEventId,e.id);
       const div=document.createElement('div');
       div.textContent=`${e.ts} · ${e.type} · ${JSON.stringify(e.data)}`;
       feed.prepend(div);

@@ -14,7 +14,18 @@ from .geo import geo_velocity
 from .channels import channel_profile, cooling_enforcement, normalize_channel
 from .graph import MuleGraph
 
-RULE_VERSION = "3.0.0"  # v0.5 Phase 3
+RULE_VERSION = "4.0.0"  # v0.8 Phase 1 Final
+RULE_CHANGELOG = {
+    "4.0.0": "Phase 1 Final: weak-signal tuning (time/new-payee/velocity/amount), "
+             "false-positive guardrails, per-decision explainability report",
+    "3.0.0": "Phase 3: channels, SIM-swap, customer risk, multi-tenant",
+    "2.0.0": "Phase 2 Upgrade: threat intel, feedback loop, geo-velocity",
+    "1.0.0": "Phase 1: maker-checker, velocity, structuring, bot/AI signals",
+}
+CRITICAL_RULES = {"maker_checker_same_device","maker_checker_same_ip",
+    "deepfake_approval_suspected","threat_intel_blocklisted_ip",
+    "channel_limit_exceeded","beneficiary_cooling_period",
+    "sim_swap_suspected","credential_stuffing_bot"}
 
 # Decision bands (blueprint section 4.6)
 BANDS = [(85, "BLOCK"), (65, "HOLD"), (40, "STEP_UP"), (0, "ALLOW")]
@@ -274,7 +285,7 @@ class RiskEngine:
                 signals.append(Signal("new_beneficiary_immediate_large", 20,
                                       f"Payee added {txn.beneficiary_added_minutes_ago:.0f} minutes ago, first transfer Rs.{txn.amount:,.0f}"))
             else:
-                signals.append(Signal("new_beneficiary_recent", 8,
+                signals.append(Signal("new_beneficiary_recent", 6,
                                       f"Payee added {txn.beneficiary_added_minutes_ago:.0f} minutes ago"))
 
         # Amount anomaly vs the account's own baseline
@@ -287,7 +298,7 @@ class RiskEngine:
                 signals.append(Signal("amount_anomaly", 12,
                                       f"Rs.{txn.amount:,.0f} is {ratio:.0f}x this account's median transaction"))
             elif ratio >= 4:
-                signals.append(Signal("amount_anomaly", 6,
+                signals.append(Signal("amount_anomaly", 5,
                                       f"Rs.{txn.amount:,.0f} is {ratio:.0f}x this account's median transaction"))
 
         # Velocity (including this transaction)
@@ -299,7 +310,7 @@ class RiskEngine:
         elif count10 >= 5:
             signals.append(Signal("velocity_count_10m", 12, f"{count10} transactions in 10 minutes"))
         elif count10 >= 3:
-            signals.append(Signal("velocity_count_10m", 6, f"{count10} transactions in 10 minutes"))
+            signals.append(Signal("velocity_count_10m", 4, f"{count10} transactions in 10 minutes"))
         if profile.daily_amount_norm > 0 and amount10 > profile.daily_amount_norm:
             signals.append(Signal("velocity_amount_10m", 20,
                                   f"Rs.{amount10:,.0f} in 10 minutes vs Rs.{profile.daily_amount_norm:,.0f} daily norm"))
@@ -330,7 +341,7 @@ class RiskEngine:
         # Time + dormancy anomalies
         hour = txn.ts.hour
         if not (profile.usual_hour_start <= hour <= profile.usual_hour_end):
-            signals.append(Signal("time_anomaly", 8,
+            signals.append(Signal("time_anomaly", 6,
                                   f"Transaction at {hour:02d}:00, outside this account's usual hours"))
         if profile.dormant_days >= 90:
             signals.append(Signal("dormant_account_wakeup", 15,
@@ -410,6 +421,33 @@ class RiskEngine:
         signals += self._bot_signals(txn.api_requests_per_minute, txn.headless_browser)
 
         result = self._result(signals)
+        # Phase 1 Final false-positive guardrails: never punish a clearly
+        # trusted pattern, and never escalate on one weak signal alone.
+        # Critical/auto-hold signals are never dampened.
+        guardrails = []
+        critical = any(s.rule in CRITICAL_RULES for s in signals)
+        trusted = (not critical and not auto_hold
+                   and (txn.device_id is None or txn.device_id in profile.known_devices)
+                   and (txn.beneficiary_added_minutes_ago is None
+                        or txn.to_account in profile.known_beneficiaries)
+                   and profile.usual_hour_start <= hour <= profile.usual_hour_end
+                   and txn.amount <= max(2 * profile.median_amount, 10_000))
+        if trusted and result["score"] > 39:
+            guardrails.append("trusted_pattern_cap: known device/payee, usual "
+                              "hours, near-median amount — capped at ALLOW band")
+            result["score"] = 39; result["decision"] = "ALLOW"
+        elif (not critical and signals
+              and all(s.weight <= 15 for s in signals)
+              and result["score"] > 64):
+            guardrails.append("weak_signals_only_cap: only weak signals, no "
+                              "critical signal — capped at STEP_UP, never HOLD")
+            result["score"] = 64; result["decision"] = "STEP_UP"
+        result["guardrails_applied"] = guardrails
+        result["explanation"]["guardrails_applied"] = guardrails
+        if guardrails:
+            result["explanation"]["summary"] += " (guardrail-capped)"
+            result["explanation"]["recommended_action"] = \
+                "Allow — false-positive guardrail applied, keep monitoring"
         result["channel_profile"] = channel
         result["cooling"] = cooling
         result["customer_risk"] = customer
@@ -472,10 +510,31 @@ class RiskEngine:
             if adj:
                 sig.weight = max(0, sig.weight + adj)
                 sig.detail += f" [feedback adjustment {adj:+d}]"
-        score = min(100, sum(s.weight for s in signals))
+        raw = sum(s.weight for s in signals)
+        score = min(100, raw)
+        ordered = sorted(signals, key=lambda s: -s.weight)
+        decision = decision_for(score)
         return {
             "score": score,
-            "decision": decision_for(score),
-            "signals": [s.as_dict() for s in sorted(signals, key=lambda s: -s.weight)],
+            "decision": decision,
+            "signals": [s.as_dict() for s in ordered],
             "rule_version": RULE_VERSION,
+            "explanation": {
+                "summary": (f"{decision} at {score}/100 from {len(ordered)} signal(s)"
+                            if ordered else f"{decision} at 0/100 — no risk signals"),
+                "top_reasons": [s.detail for s in ordered[:3]],
+                "score_breakdown": [{"rule": s.rule, "weight": s.weight,
+                                     "critical": s.rule in CRITICAL_RULES}
+                                    for s in ordered],
+                "raw_score_before_cap": raw,
+                "decision_bands": {"ALLOW": "0-39", "STEP_UP": "40-64",
+                                   "HOLD": "65-84", "BLOCK": "85-100"},
+                "recommended_action": {
+                    "ALLOW": "Allow and learn behaviour baseline",
+                    "STEP_UP": "Extra verification (OTP/device) before allowing",
+                    "HOLD": "Hold for analyst review / call-back",
+                    "BLOCK": "Block and open P1 alert"}[decision],
+                "rule_version": RULE_VERSION,
+                "guardrails_applied": [],
+            },
         }

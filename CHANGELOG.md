@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.8.0 — 2026-12-29 (Phase 1+2 Final)
+- Phase 1 Final: rule version 4.0.0 accuracy tuning, false-positive
+  guardrails (trusted-pattern + weak-signals-only caps, critical signals
+  never dampened), per-decision explainability report, GET /api/v1/rules
+  rule versioning + changelog
+- Phase 2 Final: SSE reconnect/resume (Last-Event-ID replay, gap event,
+  dedupe), webhook retry queue with exponential backoff + dead-letter log,
+  incident export completeness (percent/sections/counts/dead letters/
+  audit chain), dashboard backoff reconnect with resume
+- 100 tests
+
 ## v0.7.0 — 2026-12-29 (Phase 3 Final)
 - API v1 stability freeze notes (additive changes only; breaking = /api/v2)
 - pyproject.toml package-ready + `bankshield` CLI (serve/demo/scenarios/config-check/version); not published to PyPI

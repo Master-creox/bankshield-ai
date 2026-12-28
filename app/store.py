@@ -72,6 +72,10 @@ class Store:
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 event_type TEXT, delivered INTEGER, status INTEGER,
                 signed INTEGER, error TEXT, ts TEXT);
+            CREATE TABLE IF NOT EXISTS webhook_dead_letters(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_type TEXT, attempts INTEGER, status INTEGER,
+                error TEXT, ts TEXT);
             """
         )
         # v0.2 alert-workflow columns (migration-safe for existing DBs)
@@ -320,6 +324,22 @@ class Store:
     def webhook_deliveries(self, limit: int = 20) -> list[dict]:
         return [dict(r) for r in self.db.execute(
             "SELECT * FROM webhook_deliveries ORDER BY id DESC LIMIT ?", (limit,))]
+
+    def record_dead_letter(self, event_type: str, result: dict) -> None:
+        with self._lock:
+            self.db.execute(
+                "INSERT INTO webhook_dead_letters(event_type,attempts,status,error,ts)"
+                " VALUES(?,?,?,?,?)",
+                (event_type, result.get("attempts"), result.get("status"),
+                 result.get("error") or result.get("reason"), self._now()))
+            self._audit("system", "webhook_dead_letter", event_type,
+                        f"attempts={result.get('attempts')}")
+            self.db.commit()
+
+    def webhook_dead_letters(self, limit: int = 20) -> list[dict]:
+        return [dict(r) for r in self.db.execute(
+            "SELECT * FROM webhook_dead_letters ORDER BY id DESC LIMIT ?",
+            (limit,))]
 
 
     # --- v0.4 Phase 2 Upgrade: cases, threat intel, feedback weights ---

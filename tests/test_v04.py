@@ -180,6 +180,6 @@ def test_benchmark_runs():
 
 def test_health_v04():
     health = client.get("/api/v1/health").json()
-    assert health["version"] == "0.7.0"
-    assert health["phase"] == "3-final"
+    assert health["version"] == "0.8.0"
+    assert health["phase"] == "1+2-final"
     assert "threat_intel" in health and "database" in health

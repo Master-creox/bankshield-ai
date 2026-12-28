@@ -1,4 +1,4 @@
-"""BankShield AI — FastAPI core (v0.7, Phase 3 Final).
+"""BankShield AI — FastAPI core (v0.8, Phase 1+2 Final).
 
 Defensive prototype. Synthetic data only. No real bank system is
 connected, scanned or touched.
@@ -19,7 +19,8 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, Response, Streami
 from pydantic import BaseModel, Field
 
 from .dashboard import DASHBOARD_HTML
-from .engine import AccountProfile, RiskEngine, TxnEvent
+from .engine import (RULE_CHANGELOG, RULE_VERSION, AccountProfile,
+                     RiskEngine, TxnEvent)
 from .generator import (SCENARIOS, corporate_profile, retail_profile,
                         run_all_scenarios, run_demo)
 from .database import database_config, sqlite_path
@@ -42,7 +43,7 @@ from .mfa import (OTP_MAX_ATTEMPTS, OTP_TTL_SECONDS, MfaService,
 from .waf import waf_enabled, waf_middleware, waf_mode
 from .config import validate_config
 
-app = FastAPI(title="BankShield AI", version="0.7.0",
+app = FastAPI(title="BankShield AI", version="0.8.0",
               description="Real-time bank fraud firewall prototype — synthetic data only.")
 app.state.rate_limiter = TokenBucketLimiter(
     int(os.environ.get("BANKSHIELD_RATE_LIMIT_PER_MIN", "300")))
@@ -96,8 +97,10 @@ app.state.webhooks = webhooks
 def _publish(event_type: str, payload: dict, webhook: bool = False) -> dict:
     event = bus.publish(event_type, payload)
     if webhook:
-        result = webhooks.send(event_type, payload)
+        result = webhooks.send_with_retry(event_type, payload)
         store.record_webhook(event_type, result)
+        if result.get("dead_letter"):
+            store.record_dead_letter(event_type, result)
     return event
 
 
@@ -258,8 +261,8 @@ def security_status() -> dict:
 
 @app.get("/api/v1/health")
 def health() -> dict:
-    return {"status": "ok", "service": "bankshield-ai", "version": "0.7.0",
-            "phase": "3-final",
+    return {"status": "ok", "service": "bankshield-ai", "version": "0.8.0",
+            "phase": "1+2-final",
             "api_stability": "v1 frozen; additive changes only",
             "config": validate_config(),
             "multi_tenant": True, "default_tenant": DEFAULT_TENANT,
@@ -286,12 +289,22 @@ def ready() -> dict:
               "database": bool(database_config()),
               "audit_chain": store.verify_audit_chain().get("valid", True)}
     return {"ready": all(checks.values()), "checks": checks,
-            "version": "0.7.0", "phase": "3-final", "data": "synthetic only"}
+            "version": "0.8.0", "phase": "1+2-final", "data": "synthetic only"}
 
 
 @app.get("/api/v1/config/validate")
 def config_validate() -> dict:
     return validate_config()
+
+
+@app.get("/api/v1/rules")
+def rules_info() -> dict:
+    """Phase 1 Final rule versioning — which rules scored a decision."""
+    return {"rule_version": RULE_VERSION, "changelog": RULE_CHANGELOG,
+            "decision_bands": {"ALLOW": "0-39", "STEP_UP": "40-64",
+                               "HOLD": "65-84", "BLOCK": "85-100"},
+            "guardrails": ["trusted_pattern_cap", "weak_signals_only_cap"],
+            "data": "synthetic only"}
 
 
 @app.post("/api/v1/events/login")
@@ -563,15 +576,35 @@ def events_history(limit: int = 50) -> list:
 
 
 @app.get("/api/v1/events/stream")
-async def events_stream(once: int = 0, api_key: str | None = None):
+async def events_stream(request: Request, once: int = 0,
+                        api_key: str | None = None,
+                        last_event_id: int | None = None):
     """Server-Sent Events live feed. EventSource cannot send headers, so
     when admin auth is configured the dashboard passes ?api_key=.
     ?once=1 returns the buffered history snapshot and closes (tests)."""
     if rbac_enabled() and role_for_key(api_key) is None:
         raise HTTPException(401, "valid api_key query parameter required")
+    # Phase 2 Final reconnect/resume: EventSource sends Last-Event-ID
+    # automatically; ?last_event_id= works for other clients/tests.
+    resume_from = last_event_id
+    if resume_from is None:
+        hdr = request.headers.get("last-event-id")
+        resume_from = int(hdr) if hdr and hdr.isdigit() else None
     async def gen():
-        for event in bus.history(50):
-            yield sse_format(event)
+        last_sent = 0
+        if resume_from is not None:
+            replay = bus.since(resume_from)
+            if replay["gap"]:
+                yield sse_format({"id": replay["latest_id"],
+                                  "type": "replay_gap",
+                                  "data": {"missed_before_id":
+                                           replay["oldest_id"],
+                                           "action": "refetch history/stats"}})
+            for event in replay["events"]:
+                last_sent = event["id"]; yield sse_format(event)
+        else:
+            for event in bus.history(50):
+                last_sent = event["id"]; yield sse_format(event)
         if once:
             return
         queue = bus.subscribe()
@@ -579,6 +612,9 @@ async def events_stream(once: int = 0, api_key: str | None = None):
             while True:
                 try:
                     event = await asyncio.wait_for(queue.get(), timeout=15)
+                    if event["id"] <= last_sent:
+                        continue  # dedupe replay/live overlap
+                    last_sent = event["id"]
                     yield sse_format(event)
                 except asyncio.TimeoutError:
                     yield ": heartbeat\n\n"
@@ -602,15 +638,18 @@ def velocity_snapshot(account_id: str,
 
 @app.get("/api/v1/webhooks/status", dependencies=[Depends(require_role("viewer"))])
 def webhook_status() -> dict:
-    return {**webhooks.status(), "deliveries": store.webhook_deliveries(20)}
+    return {**webhooks.status(), "deliveries": store.webhook_deliveries(20),
+            "dead_letters": store.webhook_dead_letters(20)}
 
 
 @app.post("/api/v1/webhooks/test", dependencies=[Depends(require_role("admin"))])
 def webhook_test() -> dict:
-    result = webhooks.send("webhook_test",
-                           {"service": "bankshield-ai", "version": "0.7.0",
+    result = webhooks.send_with_retry("webhook_test",
+                           {"service": "bankshield-ai", "version": "0.8.0",
                             "data": "synthetic only"})
     store.record_webhook("webhook_test", result)
+    if result.get("dead_letter"):
+        store.record_dead_letter("webhook_test", result)
     _publish("webhook_test", result)
     return result
 
@@ -623,6 +662,10 @@ def incident_json() -> dict:
     report["threat_intel"] = threat_intel.summary()
     report["feedback_weights"] = store.feedback_weights()
     report["security"] = security_status()
+    report["rule_version"] = RULE_VERSION
+    report["rule_changelog"] = RULE_CHANGELOG
+    report["event_bus"] = {"latest_id": bus.latest_id,
+                           "subscribers": bus.subscriber_count}
     return report
 
 

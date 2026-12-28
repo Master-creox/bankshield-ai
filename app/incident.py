@@ -7,11 +7,11 @@ compliance claims; a human must review before any real use.
 from __future__ import annotations
 from datetime import datetime, timezone
 
-def build_incident_report(store, engine, version: str = "0.7.0") -> dict:
+def build_incident_report(store, engine, version: str = "0.8.0") -> dict:
     stats = store.stats()
     alerts = store.alerts()[:50]
     decisions = store.recent_decisions(50)
-    return {
+    report = {
         "report": "BankShield AI incident report (draft)",
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "version": version,
@@ -24,6 +24,10 @@ def build_incident_report(store, engine, version: str = "0.7.0") -> dict:
         "mule_suspects": engine.graph.suspects(),
         "audit": store.audit(50),
         "webhook_deliveries": store.webhook_deliveries(20),
+        "webhook_dead_letters": (store.webhook_dead_letters(20)
+                                 if hasattr(store, "webhook_dead_letters") else []),
+        "audit_chain": (store.verify_audit_chain()
+                        if hasattr(store, "verify_audit_chain") else {}),
         "recommended_actions": [
             "Freeze beneficiary accounts linked to P1 alerts pending review",
             "Force password reset + session revocation for compromised accounts",
@@ -31,6 +35,24 @@ def build_incident_report(store, engine, version: str = "0.7.0") -> dict:
             "Preserve logs/evidence; report via official channels (1930 / cybercrime.gov.in for customers)",
         ],
     }
+    sections = ["summary", "top_signals", "alerts", "recent_decisions",
+                "mule_suspects", "audit", "webhook_deliveries",
+                "webhook_dead_letters", "audit_chain",
+                "recommended_actions"]
+    present = [k for k in sections if report.get(k) not in (None,)]
+    report["completeness"] = {
+        "sections_expected": sections,
+        "sections_present": present,
+        "sections_missing": [k for k in sections if k not in present],
+        "completeness_percent": round(100 * len(present) / len(sections)),
+        "counts": {"alerts": len(report["alerts"]),
+                   "decisions": len(report["recent_decisions"]),
+                   "mule_suspects": len(report["mule_suspects"]),
+                   "audit_entries": len(report["audit"]),
+                   "webhook_deliveries": len(report["webhook_deliveries"]),
+                   "webhook_dead_letters": len(report["webhook_dead_letters"])},
+    }
+    return report
 
 def incident_markdown(report: dict) -> str:
     s = report["summary"]
@@ -55,6 +77,15 @@ def incident_markdown(report: dict) -> str:
     lines += ["", "## Mule suspects", ""]
     lines += [f"- {m['account']} risk={m['risk_score']} reasons={'; '.join(m.get('reasons',[]))}"
               for m in report["mule_suspects"]] or ["- none"]
+    comp = report.get("completeness", {})
+    lines += ["", "## Export completeness", "",
+              f"- {comp.get('completeness_percent', 0)}% "
+              f"({len(comp.get('sections_present', []))}/"
+              f"{len(comp.get('sections_expected', []))} sections)",
+              f"- Webhook dead letters: "
+              f"{len(report.get('webhook_dead_letters', []))}",
+              f"- Audit chain valid: "
+              f"{report.get('audit_chain', {}).get('valid')}"]
     lines += ["", "## Recommended actions", ""]
     lines += [f"- {a}" for a in report["recommended_actions"]]
     lines += ["", "_Synthetic prototype data only. No real bank system was touched._", ""]
