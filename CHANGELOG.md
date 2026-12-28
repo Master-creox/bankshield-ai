@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.4.0 — 2026-12-29 (Phase 2 Upgrade)
+- Analyst RBAC: viewer/analyst/admin env API keys (legacy key = admin)
+- Case management linking alerts (create/link/assign/escalate/close, audit)
+- Threat-intel IP/CIDR blocklist import + check (local file, synthetic sample)
+- Geo-velocity impossible-travel check (haversine speed)
+- Customer notification templates hold/block/step-up EN+Hinglish (preview only)
+- Feedback loop: analyst decisions adjust signal weights, clamped ±5, audited
+- Phase 2 hardening: SSE auth accepts any valid role key, incident report
+  includes cases/threat-intel/feedback, case/threat-intel events on live feed
+- Performance benchmark script + results (5770.0 txn/s synthetic)
+- Postgres-ready database URL abstraction (SQLite default verified)
+- 55 tests
+
 ## v0.3.0 — 2026-12-29 (Phase 2)
 - SSE real-time event stream + dashboard live feed
 - Persistent velocity counters (SQLite default, Redis-ready interface)

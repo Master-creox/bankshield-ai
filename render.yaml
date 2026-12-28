@@ -1,4 +1,4 @@
-# BankShield AI — Render deployment (Phase 2 / v0.3.0)
+# BankShield AI — Render deployment (Phase 2 Upgrade / v0.4.0)
 # Defensive prototype, synthetic data only. Set secrets in the Render
 # dashboard (Environment tab) — never commit real values here.
 services:
@@ -22,6 +22,12 @@ services:
         value: "300"
       # Set these in the Render dashboard; sync:false = prompt, not stored here.
       - key: BANKSHIELD_API_KEY
+        sync: false
+      - key: BANKSHIELD_VIEWER_API_KEY
+        sync: false
+      - key: BANKSHIELD_ANALYST_API_KEY
+        sync: false
+      - key: BANKSHIELD_ADMIN_API_KEY
         sync: false
       - key: BANKSHIELD_WEBHOOK_URL
         sync: false

@@ -10,9 +10,10 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 from .anomaly import IsolationForestLite, baseline_samples, txn_features
+from .geo import geo_velocity
 from .graph import MuleGraph
 
-RULE_VERSION = "2.0.0"
+RULE_VERSION = "2.1.0"  # v0.4 Phase 2 Upgrade
 
 # Decision bands (blueprint section 4.6)
 BANDS = [(85, "BLOCK"), (65, "HOLD"), (40, "STEP_UP"), (0, "ALLOW")]
@@ -108,6 +109,7 @@ class TxnEvent:
     prompt_injection_attempt: bool = False
     api_requests_per_minute: int = 0
     headless_browser: bool = False
+    ip_blocklisted: bool = False  # threat-intel match (v0.4)
 
 
 class VelocityTracker:
@@ -133,6 +135,8 @@ class RiskEngine:
         self.payee_senders: dict[str, set] = {}  # mule fan-in tracking
         self.payee_first_seen: dict[str, datetime] = {}
         self.graph = MuleGraph()
+        # Feedback-loop adjustments (bounded +-5, set from analyst decisions)
+        self.weight_adjustments: dict[str, int] = {}
         self._anomaly_models: dict[str, IsolationForestLite] = {}
 
     def _anomaly(self, txn, profile, count10, payees10) -> dict:
@@ -159,7 +163,11 @@ class RiskEngine:
                     last_login_country: str | None = None,
                     otp_requests_10m: int = 0,
                     api_requests_per_minute: int = 0,
-                    headless_browser: bool = False) -> dict:
+                    headless_browser: bool = False,
+                    ip_blocklisted: bool = False,
+                    lat: float | None = None, lon: float | None = None,
+                    last_lat: float | None = None,
+                    last_lon: float | None = None) -> dict:
         signals: list[Signal] = []
         if device_id not in profile.known_devices:
             signals.append(Signal("new_device", 15, "Login from a device never seen for this account"))
@@ -177,8 +185,28 @@ class RiskEngine:
                                   f"Same IP tried {distinct_accounts_from_ip_10m} different accounts in 10 minutes (AI-bot pattern)"))
         if otp_requests_10m >= 4:
             signals.append(Signal("otp_fatigue", 15, f"{otp_requests_10m} OTP requests in 10 minutes"))
+        if ip_blocklisted:
+            signals.append(Signal("threat_intel_blocklisted_ip", 35,
+                                  "Login IP is on the threat-intel blocklist"))
+        travel = geo_velocity(lat, lon, last_lat, last_lon,
+                              minutes_since_last_login)
+        if travel and travel["impossible_travel"]:
+            signals.append(Signal(
+                "geo_impossible_travel", 30,
+                f"{travel['distance_km']:.0f} km in "
+                f"{travel['minutes_since_last']:.0f} min "
+                f"({travel['implied_speed_kmh']:.0f} km/h — impossible)"))
+        elif travel and travel["suspicious_velocity"]:
+            signals.append(Signal(
+                "geo_velocity_suspicious", 15,
+                f"{travel['distance_km']:.0f} km in "
+                f"{travel['minutes_since_last']:.0f} min "
+                f"({travel['implied_speed_kmh']:.0f} km/h)"))
         signals += self._bot_signals(api_requests_per_minute, headless_browser)
-        return self._result(signals)
+        result = self._result(signals)
+        if travel:
+            result["geo"] = travel
+        return result
 
     # ------------------------------------------------------------ transaction
     def score_transaction(self, txn: TxnEvent, profile: AccountProfile) -> dict:
@@ -295,6 +323,10 @@ class RiskEngine:
         if txn.prompt_injection_attempt:
             signals.append(Signal("prompt_injection_attempt", 20,
                                   "Chatbot/API input contained a prompt-injection attempt in this session"))
+        if txn.ip_blocklisted:
+            signals.append(Signal("threat_intel_blocklisted_ip", 35,
+                                  "Transaction IP is on the threat-intel blocklist"))
+            auto_hold = True
         signals += self._bot_signals(txn.api_requests_per_minute, txn.headless_browser)
 
         result = self._result(signals)
@@ -327,6 +359,11 @@ class RiskEngine:
         return out
 
     def _result(self, signals: list[Signal]) -> dict:
+        for sig in signals:
+            adj = self.weight_adjustments.get(sig.rule, 0)
+            if adj:
+                sig.weight = max(0, sig.weight + adj)
+                sig.detail += f" [feedback adjustment {adj:+d}]"
         score = min(100, sum(s.weight for s in signals))
         return {
             "score": score,

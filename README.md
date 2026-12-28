@@ -39,6 +39,12 @@ BankShield AI watches that behaviour.
 | **Velocity counters (Phase 2)** | Persistent account/payee/IP windows, SQLite default, Redis-ready |
 | **Signed webhooks (Phase 2)** | HMAC-SHA256 alert notifications, env-configured, delivery log |
 | **Incident export (Phase 2)** | JSON + Markdown draft report for analyst review |
+| **RBAC (Phase 2 Upgrade v0.4)** | viewer / analyst / admin API keys from env, legacy key = admin |
+| **Case management (v0.4)** | Link alerts into cases, assign/escalate/close with audit |
+| **Threat intel (v0.4)** | Local IP/CIDR blocklist import + check, blocklisted-IP signal |
+| **Geo-velocity (v0.4)** | Haversine impossible-travel speed check on login |
+| **Customer notifications (v0.4)** | Hold/block/step-up templates (EN + Hinglish), preview only |
+| **Feedback loop (v0.4)** | Analyst confirm/release adjusts signal weights ±1, clamped ±5, audited |
 
 ## Response engine
 
@@ -80,7 +86,7 @@ python -m venv .venv
 # Dashboard: http://localhost:8000/   API docs: http://localhost:8000/docs
 ```
 
-Run tests (42 tests):
+Run tests (55 tests):
 
 ```bash
 .venv/bin/python -m pytest -q
@@ -98,11 +104,24 @@ Deploy on Render: `render.yaml` is included (health check
 and `BANKSHIELD_WEBHOOK_SECRET` in the Render dashboard — secrets are
 never committed. Note: SQLite on the free tier is ephemeral.
 
-Admin endpoints (alerts, demo, scenarios, audit) require header
-`X-API-Key` when `BANKSHIELD_API_KEY` is set — never hardcode or share
-the key. Unset = local demo mode, and `/api/v1/health` reports
-`admin_auth_enabled: false` honestly. Every endpoint is rate-limited
-per IP (`BANKSHIELD_RATE_LIMIT_PER_MIN`, default 300).
+**RBAC (v0.4):** set `BANKSHIELD_VIEWER_API_KEY` (read-only),
+`BANKSHIELD_ANALYST_API_KEY` (alert/case actions, threat-intel import,
+incident export) and/or `BANKSHIELD_ADMIN_API_KEY` (demo, scenarios,
+webhook test, feedback reset). Legacy `BANKSHIELD_API_KEY` still works
+as admin. Keys live only in env — never hardcode or share them. No keys
+= local demo mode, and `/api/v1/health` reports `rbac_enabled: false`
+honestly. Every endpoint is rate-limited per IP
+(`BANKSHIELD_RATE_LIMIT_PER_MIN`, default 300).
+
+Database: SQLite by default (`BANKSHIELD_DB` or
+`BANKSHIELD_DATABASE_URL=sqlite:///...`). A `postgresql://` URL is
+parsed by the database abstraction (Postgres-ready: placeholder
+translation included), but the optional `psycopg` driver and a live
+Postgres integration test are **not** bundled/claimed yet — health
+reports `verified: false` for Postgres until that test exists.
+
+Benchmark (synthetic, single process, 200-account warm-up):
+`python benchmark.py` → 2000 transactions, 5770.0 txn/s, avg 0.169 ms, p95 0.21 ms. First score per account also fits its anomaly model (cold cost excluded by warm-up).
 
 ## API
 
@@ -132,7 +151,20 @@ GET  /api/v1/velocity/{account}     persistent velocity counters
 GET  /api/v1/webhooks/status        webhook config + delivery log (admin)
 POST /api/v1/webhooks/test          send signed test webhook (admin)
 GET  /api/v1/incident/report.json   incident report draft (admin)
-GET  /api/v1/incident/report.md     incident report Markdown (admin)
+GET  /api/v1/incident/report.md     incident report Markdown (analyst)
+GET  /api/v1/auth/whoami            current RBAC role for X-API-Key
+GET  /api/v1/cases                  case list (viewer)
+POST /api/v1/cases                  create case + link alerts (analyst)
+GET  /api/v1/cases/{id}             case detail + linked alerts (viewer)
+POST /api/v1/cases/{id}/alerts/{alert_id}  link alert (analyst)
+POST /api/v1/cases/{id}/action      close/reopen/assign/escalate/note (analyst)
+GET  /api/v1/threat-intel           blocklist entries (viewer)
+POST /api/v1/threat-intel/import    import local IP/CIDR list (analyst)
+GET  /api/v1/threat-intel/check/{ip}  blocklist check (viewer)
+GET  /api/v1/notifications/templates  customer templates (preview only)
+POST /api/v1/notifications/preview  render hold/block/step-up message
+GET  /api/v1/feedback/weights       learned signal adjustments (viewer)
+POST /api/v1/feedback/reset         reset feedback weights (admin)
 ```
 
 Example response:
@@ -170,7 +202,10 @@ config included.
 - [x] Phase 2 (v0.3.0) — SSE live feed, persistent velocity counters
       (Redis-ready), signed webhooks, dashboard analyst actions, incident
       export, Render config, 42 tests
-- [ ] Phase 3 — Analyst case view, beneficiary cooling workflows
+- [x] Phase 2 Upgrade (v0.4.0) — RBAC roles, case management, threat-intel
+      blocklist, geo-velocity, customer notification templates, feedback
+      loop, benchmark, Postgres-ready DB abstraction, 55 tests
+- [ ] Phase 3 — Beneficiary cooling workflows, live Postgres verification
 - [ ] Phase 4 — Gradient-boosting assist on synthetic labelled data
 - [ ] Phase 5 — Live demo deploy verification + hardening
 

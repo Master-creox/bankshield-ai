@@ -28,6 +28,26 @@ class Store:
             CREATE TABLE IF NOT EXISTS alert_notes(
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 alert_id INTEGER, actor TEXT, note TEXT, ts TEXT);
+            CREATE TABLE IF NOT EXISTS cases(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT, status TEXT DEFAULT 'OPEN', priority TEXT DEFAULT 'P2',
+                assignee TEXT, account_id TEXT, summary TEXT,
+                created_ts TEXT, updated_ts TEXT);
+            CREATE TABLE IF NOT EXISTS case_alerts(
+                case_id INTEGER, alert_id INTEGER,
+                PRIMARY KEY(case_id, alert_id));
+            CREATE TABLE IF NOT EXISTS threat_intel_entries(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                network TEXT UNIQUE, source TEXT, ts TEXT);
+            CREATE TABLE IF NOT EXISTS signal_weights(
+                rule TEXT PRIMARY KEY, adjustment INTEGER DEFAULT 0,
+                confirmations INTEGER DEFAULT 0, releases INTEGER DEFAULT 0,
+                updated_ts TEXT);
+            CREATE TABLE IF NOT EXISTS feedback_log(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                alert_id INTEGER, action TEXT, rule TEXT,
+                old_adjustment INTEGER, new_adjustment INTEGER,
+                actor TEXT, ts TEXT);
             CREATE TABLE IF NOT EXISTS webhook_deliveries(
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 event_type TEXT, delivered INTEGER, status INTEGER,
@@ -187,3 +207,208 @@ class Store:
     def webhook_deliveries(self, limit: int = 20) -> list[dict]:
         return [dict(r) for r in self.db.execute(
             "SELECT * FROM webhook_deliveries ORDER BY id DESC LIMIT ?", (limit,))]
+
+
+    # --- v0.4 Phase 2 Upgrade: cases, threat intel, feedback weights ---
+    def create_case(self, title: str, account_id: str | None = None,
+                    priority: str = "P2", assignee: str | None = None,
+                    summary: str | None = None,
+                    alert_ids: list[int] | None = None,
+                    actor: str = "analyst") -> dict:
+        with self._lock:
+            cur = self.db.execute(
+                "INSERT INTO cases(title,priority,assignee,account_id,summary,created_ts,updated_ts)"
+                " VALUES(?,?,?,?,?,?,?)",
+                (title, priority, assignee, account_id, summary,
+                 self._now(), self._now()))
+            case_id = cur.lastrowid
+            linked = self._link_alerts(case_id, alert_ids or [])
+            self.db.execute(
+                "INSERT INTO audit_log(actor,action,entity,detail,ts) VALUES(?,?,?,?,?)",
+                (actor, "case_create", f"case:{case_id}", title, self._now()))
+            self.db.commit()
+            case = self.case_detail(case_id)
+            case["linked_alerts"] = linked
+            return case
+
+    def _link_alerts(self, case_id: int, alert_ids: list[int]) -> int:
+        linked = 0
+        for alert_id in alert_ids:
+            if self.db.execute("SELECT 1 FROM alerts WHERE id=?",
+                               (alert_id,)).fetchone():
+                cur = self.db.execute(
+                    "INSERT OR IGNORE INTO case_alerts(case_id,alert_id) VALUES(?,?)",
+                    (case_id, alert_id))
+                linked += cur.rowcount
+        return linked
+
+    def link_alert_to_case(self, case_id: int, alert_id: int,
+                           actor: str = "analyst") -> dict | None:
+        with self._lock:
+            if not self.db.execute("SELECT 1 FROM cases WHERE id=?",
+                                   (case_id,)).fetchone():
+                return None
+            if not self.db.execute("SELECT 1 FROM alerts WHERE id=?",
+                                   (alert_id,)).fetchone():
+                raise ValueError("alert not found")
+            self._link_alerts(case_id, [alert_id])
+            self.db.execute(
+                "UPDATE cases SET updated_ts=? WHERE id=?", (self._now(), case_id))
+            self.db.execute(
+                "INSERT INTO audit_log(actor,action,entity,detail,ts) VALUES(?,?,?,?,?)",
+                (actor, "case_link_alert", f"case:{case_id}",
+                 f"alert:{alert_id}", self._now()))
+            self.db.commit()
+            return self.case_detail(case_id)
+
+    def cases(self, status: str | None = None) -> list[dict]:
+        q = ("SELECT c.*, COUNT(ca.alert_id) AS alert_count FROM cases c "
+             "LEFT JOIN case_alerts ca ON ca.case_id=c.id")
+        args: tuple = ()
+        if status:
+            q += " WHERE c.status=?"
+            args = (status,)
+        q += " GROUP BY c.id ORDER BY c.id DESC LIMIT 100"
+        return [dict(r) for r in self.db.execute(q, args)]
+
+    def case_detail(self, case_id: int) -> dict | None:
+        row = self.db.execute("SELECT * FROM cases WHERE id=?",
+                              (case_id,)).fetchone()
+        if row is None:
+            return None
+        case = dict(row)
+        case["alerts"] = [dict(r) for r in self.db.execute(
+            "SELECT a.* FROM alerts a JOIN case_alerts ca ON ca.alert_id=a.id "
+            "WHERE ca.case_id=? ORDER BY a.id", (case_id,))]
+        case["alert_count"] = len(case["alerts"])
+        return case
+
+    def case_action(self, case_id: int, action: str, actor: str = "analyst",
+                    assignee: str | None = None,
+                    summary: str | None = None) -> dict | None:
+        with self._lock:
+            row = self.db.execute("SELECT * FROM cases WHERE id=?",
+                                  (case_id,)).fetchone()
+            if row is None:
+                return None
+            if action == "close":
+                self.db.execute(
+                    "UPDATE cases SET status='CLOSED', updated_ts=? WHERE id=?",
+                    (self._now(), case_id))
+            elif action == "reopen":
+                self.db.execute(
+                    "UPDATE cases SET status='OPEN', updated_ts=? WHERE id=?",
+                    (self._now(), case_id))
+            elif action == "assign":
+                self.db.execute(
+                    "UPDATE cases SET assignee=?, updated_ts=? WHERE id=?",
+                    (assignee or actor, self._now(), case_id))
+            elif action == "escalate":
+                self.db.execute(
+                    "UPDATE cases SET priority='P1', updated_ts=? WHERE id=?",
+                    (self._now(), case_id))
+            elif action == "note":
+                if not summary:
+                    raise ValueError("summary/note text required")
+                self.db.execute(
+                    "UPDATE cases SET summary=?, updated_ts=? WHERE id=?",
+                    (summary, self._now(), case_id))
+            else:
+                raise ValueError(f"unknown case action {action}")
+            self.db.execute(
+                "INSERT INTO audit_log(actor,action,entity,detail,ts) VALUES(?,?,?,?,?)",
+                (actor, f"case_{action}", f"case:{case_id}", "", self._now()))
+            self.db.commit()
+            return self.case_detail(case_id)
+
+    def import_threat_intel(self, entries: list[dict],
+                            actor: str = "analyst") -> int:
+        with self._lock:
+            added = 0
+            for e in entries:
+                cur = self.db.execute(
+                    "INSERT OR IGNORE INTO threat_intel_entries(network,source,ts)"
+                    " VALUES(?,?,?)",
+                    (e["network"], e.get("source", "local-file"), self._now()))
+                added += cur.rowcount
+            self.db.execute(
+                "INSERT INTO audit_log(actor,action,entity,detail,ts) VALUES(?,?,?,?,?)",
+                (actor, "threat_intel_import", "threat_intel",
+                 f"{added} new entries", self._now()))
+            self.db.commit()
+            return added
+
+    def threat_intel_entries(self) -> list[dict]:
+        return [dict(r) for r in self.db.execute(
+            "SELECT network,source,ts FROM threat_intel_entries ORDER BY id")]
+
+    # Feedback loop: bounded +-5 adjustment per signal, fully audited.
+    MAX_ADJUSTMENT = 5
+
+    def signal_adjustments(self) -> dict[str, int]:
+        return {r["rule"]: r["adjustment"] for r in self.db.execute(
+            "SELECT rule,adjustment FROM signal_weights")}
+
+    def apply_feedback(self, alert_id: int, action: str,
+                       actor: str = "analyst") -> list[dict]:
+        """confirm_fraud/freeze => +1 to the alert's signals;
+        release => -1. Bounded, audited, never silent."""
+        if action not in ("confirm_fraud", "freeze", "release"):
+            return []
+        delta = -1 if action == "release" else 1
+        with self._lock:
+            alert = self.db.execute(
+                "SELECT transaction_id FROM alerts WHERE id=?",
+                (alert_id,)).fetchone()
+            if alert is None:
+                return []
+            decision = self.db.execute(
+                "SELECT signals_json FROM decisions WHERE transaction_id=? "
+                "ORDER BY id DESC LIMIT 1",
+                (alert["transaction_id"],)).fetchone()
+            if decision is None:
+                return []
+            changes = []
+            for sig in json.loads(decision["signals_json"] or "[]"):
+                rule = sig["rule"]
+                row = self.db.execute(
+                    "SELECT adjustment FROM signal_weights WHERE rule=?",
+                    (rule,)).fetchone()
+                old = row["adjustment"] if row else 0
+                new = max(-self.MAX_ADJUSTMENT,
+                          min(self.MAX_ADJUSTMENT, old + delta))
+                self.db.execute(
+                    "INSERT INTO signal_weights(rule,adjustment,confirmations,releases,updated_ts)"
+                    " VALUES(?,?,?,?,?) ON CONFLICT(rule) DO UPDATE SET"
+                    " adjustment=excluded.adjustment,"
+                    " confirmations=confirmations+excluded.confirmations,"
+                    " releases=releases+excluded.releases,"
+                    " updated_ts=excluded.updated_ts",
+                    (rule, new, 1 if delta > 0 else 0,
+                     1 if delta < 0 else 0, self._now()))
+                self.db.execute(
+                    "INSERT INTO feedback_log(alert_id,action,rule,old_adjustment,"
+                    "new_adjustment,actor,ts) VALUES(?,?,?,?,?,?,?)",
+                    (alert_id, action, rule, old, new, actor, self._now()))
+                changes.append({"rule": rule, "old": old, "new": new})
+            self.db.execute(
+                "INSERT INTO audit_log(actor,action,entity,detail,ts) VALUES(?,?,?,?,?)",
+                (actor, "feedback_apply", f"alert:{alert_id}",
+                 f"{action}: {len(changes)} signals adjusted", self._now()))
+            self.db.commit()
+            return changes
+
+    def feedback_weights(self) -> list[dict]:
+        return [dict(r) for r in self.db.execute(
+            "SELECT rule,adjustment,confirmations,releases,updated_ts "
+            "FROM signal_weights ORDER BY rule")]
+
+    def reset_feedback(self, actor: str = "admin") -> int:
+        with self._lock:
+            cur = self.db.execute("DELETE FROM signal_weights")
+            self.db.execute(
+                "INSERT INTO audit_log(actor,action,entity,detail,ts) VALUES(?,?,?,?,?)",
+                (actor, "feedback_reset", "signal_weights",
+                 f"{cur.rowcount} rules reset", self._now()))
+            self.db.commit()
+            return cur.rowcount

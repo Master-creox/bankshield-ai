@@ -1,4 +1,4 @@
-"""Black-gold SOC dashboard v0.3 (Phase 2) (server-rendered, no external assets).
+"""Black-gold SOC dashboard v0.4 (Phase 2 Upgrade) (server-rendered, no external assets).
 
 Charts from /api/v1/stats/series — no CDN, no tracking. Phase 2: SSE live
 feed, analyst alert actions wired to the API, incident export, webhook status.
@@ -7,7 +7,7 @@ feed, analyst alert actions wired to the API, incident export, webhook status.
 DASHBOARD_HTML = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BankShield AI — SOC Dashboard v0.3</title>
+<title>BankShield AI — SOC Dashboard v0.4</title>
 <style>
   body{background:#0a0a0c;color:#f5eeda;font-family:system-ui,Segoe UI,Roboto,sans-serif;margin:0;padding:24px}
   h1{color:#e8b93e;margin:0 0 4px} .sub{color:#b8ab8a;margin-bottom:20px}
@@ -33,7 +33,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
   #feed div{padding:6px 0;border-bottom:1px solid #ffffff14}
   .live{color:#7dd87d;font-weight:700}
 </style></head><body>
-<h1>🛡️ BankShield AI <span style="font-size:16px;color:#b8ab8a">v0.3 · Phase 2</span></h1>
+<h1>🛡️ BankShield AI <span style="font-size:16px;color:#b8ab8a">v0.4 · Phase 2 Upgrade</span></h1>
 <div class="sub">Real-time bank fraud firewall — defensive prototype · synthetic data only · paisa jaane se pehle transaction roko</div>
 <div class="cards" id="cards"></div>
 <div class="grid">
@@ -48,6 +48,8 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 <button class="ghost" onclick="webhookTest()">Webhook test</button>
 <input id="apikey" type="password" placeholder="API key (if configured)" size="22">
 <div class="grid" style="margin-top:20px">
+  <div class="panel"><h3>Cases (linked alerts)</h3><div id="cases" class="note">Loading…</div></div>
+  <div class="panel"><h3>Threat intel + feedback weights</h3><div id="intel" class="note">Loading…</div></div>
   <div class="panel"><h3>Live event feed <span class="live" id="livestate">● connecting…</span></h3><div id="feed"></div></div>
   <div class="panel"><h3>Webhook notifications</h3><div id="webhook" class="note">Checking…</div></div>
 </div>
@@ -60,7 +62,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 <tbody id="rows"></tbody></table>
 <div class="note">Prototype only: all data is synthetic, no real bank system is connected.
 Decisions: 0–39 Allow · 40–64 Step-up · 65–84 Hold · 85–100 Block.
-ML anomaly is an assist signal (capped), never the sole blocker.</div>
+ML anomaly is an assist signal (capped), never the sole blocker. RBAC: viewer reads, analyst acts, admin runs demo/scenarios. Customer notifications are preview-only.</div>
 <script>
 function headers(){const k=document.getElementById('apikey').value;
   return k?{'X-API-Key':k}:{};}
@@ -152,7 +154,7 @@ function connectFeed(){
   const feed=document.getElementById('feed');
   src.onopen=()=>{document.getElementById('livestate').textContent='● live (SSE)';};
   src.onerror=()=>{document.getElementById('livestate').textContent='● reconnecting…';};
-  ['transaction_scored','login_scored','alert_action','demo_run','webhook_test'].forEach(t=>{
+  ['transaction_scored','login_scored','alert_action','demo_run','webhook_test','case_created','case_action','case_alert_linked','threat_intel_imported','feedback_reset'].forEach(t=>{
     src.addEventListener(t,ev=>{
       const e=JSON.parse(ev.data);
       const div=document.createElement('div');
@@ -164,7 +166,20 @@ function connectFeed(){
   });
 }
 const _refresh=refresh;
-refresh=async function(){ await _refresh(); refreshAlerts(); refreshWebhook(); };
+async function refreshPhase2(){
+  try{
+    const c=await (await fetch('/api/v1/cases',{headers:headers()})).json();
+    document.getElementById('cases').innerHTML = Array.isArray(c)&&c.length
+      ? c.slice(0,6).map(x=>`#${x.id} ${x.title} · ${x.status} · ${x.priority} · ${x.alert_count} alerts`).join('<br>')
+      : 'No cases yet — create one from the API (analyst role).';
+    const t=await (await fetch('/api/v1/threat-intel',{headers:headers()})).json();
+    const f=await (await fetch('/api/v1/feedback/weights',{headers:headers()})).json();
+    document.getElementById('intel').innerHTML =
+      `Blocklist entries: ${t.entries ?? '—'}<br>Feedback-adjusted rules: ${(f.weights||[]).length}` +
+      ((f.weights||[]).slice(0,5).map(w=>`<br>${w.rule}: ${w.adjustment>0?'+':''}${w.adjustment}`).join(''));
+  }catch(e){ document.getElementById('cases').textContent='Enter API key (viewer+) to load cases.'; }
+}
+refresh=async function(){ await _refresh(); refreshAlerts(); refreshWebhook(); refreshPhase2(); };
 refresh(); setInterval(refresh, 10000); connectFeed();
 </script></body></html>
 """
