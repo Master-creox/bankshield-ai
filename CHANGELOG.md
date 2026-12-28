@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.3.0 — 2026-12-29 (Phase 2)
+- SSE real-time event stream + dashboard live feed
+- Persistent velocity counters (SQLite default, Redis-ready interface)
+- Signed webhook alert notifications (HMAC-SHA256, env-configured)
+- Analyst alert actions wired in dashboard UI
+- Incident report export (JSON + Markdown draft)
+- Render deployment config (render.yaml, health check, secret prompts)
+- 42 tests
+
 ## v0.2.0 — 2026-12-29
 - Isolation-forest anomaly assist (pure stdlib, capped + explained)
 - Mule graph: fan-in/out, chains, rapid pass-through, shared infra

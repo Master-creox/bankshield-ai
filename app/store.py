@@ -28,6 +28,10 @@ class Store:
             CREATE TABLE IF NOT EXISTS alert_notes(
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 alert_id INTEGER, actor TEXT, note TEXT, ts TEXT);
+            CREATE TABLE IF NOT EXISTS webhook_deliveries(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_type TEXT, delivered INTEGER, status INTEGER,
+                signed INTEGER, error TEXT, ts TEXT);
             """
         )
         # v0.2 alert-workflow columns (migration-safe for existing DBs)
@@ -167,3 +171,19 @@ class Store:
             d["signals"] = json.loads(d.pop("signals_json") or "[]")
             out.append(d)
         return out
+
+
+    # --- v0.3 webhook delivery log ---
+    def record_webhook(self, event_type: str, result: dict) -> None:
+        with self._lock:
+            self.db.execute(
+                "INSERT INTO webhook_deliveries(event_type,delivered,status,signed,error,ts)"
+                " VALUES(?,?,?,?,?,?)",
+                (event_type, 1 if result.get("delivered") else 0,
+                 result.get("status"), 1 if result.get("signed") else 0,
+                 result.get("error") or result.get("reason"), self._now()))
+            self.db.commit()
+
+    def webhook_deliveries(self, limit: int = 20) -> list[dict]:
+        return [dict(r) for r in self.db.execute(
+            "SELECT * FROM webhook_deliveries ORDER BY id DESC LIMIT ?", (limit,))]

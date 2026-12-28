@@ -1,15 +1,17 @@
-"""BankShield AI — FastAPI core (v0.2).
+"""BankShield AI — FastAPI core (v0.3, Phase 2).
 
 Defensive prototype. Synthetic data only. No real bank system is
 connected, scanned or touched.
 """
 from __future__ import annotations
 
+import asyncio
 import os
+import secrets as _secrets
 from datetime import datetime, timezone
 
 from fastapi import Depends, FastAPI, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from .dashboard import DASHBOARD_HTML
@@ -18,16 +20,35 @@ from .generator import (SCENARIOS, corporate_profile, retail_profile,
                         run_all_scenarios, run_demo)
 from .security import (TokenBucketLimiter, api_key_configured,
                        rate_limit_middleware, require_api_key)
+from .events import EventBus, sse_format
+from .incident import build_incident_report, incident_markdown
 from .store import Store
+from .velocity import make_velocity_counters
+from .webhooks import WebhookNotifier
 
-app = FastAPI(title="BankShield AI", version="0.2.0",
+app = FastAPI(title="BankShield AI", version="0.3.0",
               description="Real-time bank fraud firewall prototype — synthetic data only.")
 app.state.rate_limiter = TokenBucketLimiter(
     int(os.environ.get("BANKSHIELD_RATE_LIMIT_PER_MIN", "300")))
 rate_limit_middleware(app, app.state.rate_limiter)
 
 engine = RiskEngine()
-store = Store(os.environ.get("BANKSHIELD_DB", ":memory:"))
+_DB_PATH = os.environ.get("BANKSHIELD_DB", ":memory:")
+store = Store(_DB_PATH)
+bus = EventBus()
+velocity = make_velocity_counters(_DB_PATH)
+webhooks = WebhookNotifier()
+app.state.bus = bus
+app.state.velocity = velocity
+app.state.webhooks = webhooks
+
+
+def _publish(event_type: str, payload: dict, webhook: bool = False) -> dict:
+    event = bus.publish(event_type, payload)
+    if webhook:
+        result = webhooks.send(event_type, payload)
+        store.record_webhook(event_type, result)
+    return event
 
 # Synthetic account registry (demo profiles; a real bank would load its own)
 PROFILES: dict[str, AccountProfile] = {
@@ -109,10 +130,14 @@ def dashboard() -> str:
 
 @app.get("/api/v1/health")
 def health() -> dict:
-    return {"status": "ok", "service": "bankshield-ai", "version": "0.2.0",
+    return {"status": "ok", "service": "bankshield-ai", "version": "0.3.0",
+            "phase": 2,
             "data": "synthetic only", "prototype": True,
             "admin_auth_enabled": api_key_configured(),
-            "rate_limit_per_min": app.state.rate_limiter.limit}
+            "rate_limit_per_min": app.state.rate_limiter.limit,
+            "velocity_backend": velocity.backend,
+            "webhook": webhooks.status(),
+            "event_subscribers": bus.subscriber_count}
 
 
 @app.post("/api/v1/events/login")
@@ -128,6 +153,10 @@ def score_login(event: LoginEvent) -> dict:
         otp_requests_10m=event.otp_requests_10m,
         api_requests_per_minute=event.api_requests_per_minute,
         headless_browser=event.headless_browser)
+    _publish("login_scored", {"account_id": event.account_id,
+                              "score": result.get("score"),
+                              "decision": result.get("decision")},
+             webhook=result.get("decision") in ("HOLD", "BLOCK"))
     return {"account_id": event.account_id, **result}
 
 
@@ -140,7 +169,21 @@ def score_transaction(event: TransactionEvent) -> dict:
     if result["decision"] == "ALLOW":
         profile_for(event.from_account).learn(
             event.amount, txn.ts.hour, event.device_id, event.to_account)
-    return {"transaction_id": event.transaction_id, **result}
+    counters = {
+        "account_1h": velocity.incr(f"account:{event.from_account}", event.amount, 3600),
+        "account_10m": velocity.incr(f"account:{event.from_account}", event.amount, 600),
+        "payee_1h": velocity.incr(f"payee:{event.to_account}", event.amount, 3600),
+    }
+    if event.ip:
+        counters["ip_10m"] = velocity.incr(f"ip:{event.ip}", 0, 600)
+    _publish("transaction_scored",
+             {"transaction_id": event.transaction_id,
+              "account_id": event.from_account, "amount": event.amount,
+              "score": result["score"], "decision": result["decision"],
+              "signals": [sig["rule"] for sig in result["signals"]]},
+             webhook=result["decision"] in ("HOLD", "BLOCK"))
+    return {"transaction_id": event.transaction_id, **result,
+            "velocity": counters}
 
 
 @app.post("/api/v1/beneficiaries/check")
@@ -199,6 +242,9 @@ def alert_action(alert_id: int, body: AlertAction) -> dict:
         raise HTTPException(409, str(exc))
     if updated is None:
         raise HTTPException(404, "alert not found")
+    _publish("alert_action", {"alert_id": alert_id, "action": body.action,
+                              "actor": body.actor, "status": updated["status"]},
+             webhook=body.action in ("confirm_fraud", "freeze", "escalate"))
     return updated
 
 
@@ -253,7 +299,81 @@ def demo_run() -> dict:
         r = sample_engine.score_transaction(txn, cp())
         store.save_decision(txn.transaction_id, txn.from_account, txn.amount,
                             r["score"], r["decision"], r["signals"])
+    _publish("demo_run", {"attempted": result.get("attempted_transactions"),
+                          "detection_at": result.get("detection_at_transaction"),
+                          "protected_percent": result.get("protected_percent")})
     return result
+
+
+@app.get("/api/v1/events/history")
+def events_history(limit: int = 50) -> list:
+    return bus.history(min(limit, 200))
+
+
+@app.get("/api/v1/events/stream")
+async def events_stream(once: int = 0, api_key: str | None = None):
+    """Server-Sent Events live feed. EventSource cannot send headers, so
+    when admin auth is configured the dashboard passes ?api_key=.
+    ?once=1 returns the buffered history snapshot and closes (tests)."""
+    expected = os.environ.get("BANKSHIELD_API_KEY")
+    if expected and not (api_key and _secrets.compare_digest(api_key, expected)):
+        raise HTTPException(401, "valid api_key query parameter required")
+    async def gen():
+        for event in bus.history(50):
+            yield sse_format(event)
+        if once:
+            return
+        queue = bus.subscribe()
+        try:
+            while True:
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=15)
+                    yield sse_format(event)
+                except asyncio.TimeoutError:
+                    yield ": heartbeat\n\n"
+        finally:
+            bus.unsubscribe(queue)
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache",
+                                      "X-Accel-Buffering": "no"})
+
+
+@app.get("/api/v1/velocity/{account_id}")
+def velocity_snapshot(account_id: str) -> dict:
+    return {"account_id": account_id, "backend": velocity.backend,
+            "account_10m": velocity.snapshot(f"account:{account_id}", 600),
+            "account_1h": velocity.snapshot(f"account:{account_id}", 3600)}
+
+
+@app.get("/api/v1/webhooks/status", dependencies=[Depends(require_api_key)])
+def webhook_status() -> dict:
+    return {**webhooks.status(), "deliveries": store.webhook_deliveries(20)}
+
+
+@app.post("/api/v1/webhooks/test", dependencies=[Depends(require_api_key)])
+def webhook_test() -> dict:
+    result = webhooks.send("webhook_test",
+                           {"service": "bankshield-ai", "version": "0.3.0",
+                            "data": "synthetic only"})
+    store.record_webhook("webhook_test", result)
+    _publish("webhook_test", result)
+    return result
+
+
+@app.get("/api/v1/incident/report.json",
+         dependencies=[Depends(require_api_key)])
+def incident_json() -> dict:
+    return build_incident_report(store, engine)
+
+
+@app.get("/api/v1/incident/report.md",
+         dependencies=[Depends(require_api_key)])
+def incident_md() -> PlainTextResponse:
+    report = build_incident_report(store, engine)
+    return PlainTextResponse(
+        incident_markdown(report), media_type="text/markdown",
+        headers={"Content-Disposition":
+                 "attachment; filename=bankshield-incident-report.md"})
 
 
 @app.get("/api/v1/scenarios")

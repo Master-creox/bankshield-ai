@@ -35,6 +35,10 @@ BankShield AI watches that behaviour.
 | **ML anomaly (v0.2)** | Pure-stdlib isolation forest vs account baseline, capped assist signal with unusual-feature explanation |
 | **Mule graph (v0.2)** | Fan-in/fan-out, forwarding chains, rapid pass-through, shared device/IP infrastructure |
 | **Behaviour profiles (v0.2)** | Baselines learned only from ALLOWed transactions (attack cannot poison them quickly) |
+| **Live feed (Phase 2)** | SSE event stream: scores, alert actions, demo runs in real time |
+| **Velocity counters (Phase 2)** | Persistent account/payee/IP windows, SQLite default, Redis-ready |
+| **Signed webhooks (Phase 2)** | HMAC-SHA256 alert notifications, env-configured, delivery log |
+| **Incident export (Phase 2)** | JSON + Markdown draft report for analyst review |
 
 ## Response engine
 
@@ -76,7 +80,7 @@ python -m venv .venv
 # Dashboard: http://localhost:8000/   API docs: http://localhost:8000/docs
 ```
 
-Run tests (28 tests):
+Run tests (42 tests):
 
 ```bash
 .venv/bin/python -m pytest -q
@@ -88,6 +92,11 @@ Docker:
 BANKSHIELD_API_KEY=<your-own-key> docker compose up --build
 # Dashboard: http://localhost:8000/
 ```
+
+Deploy on Render: `render.yaml` is included (health check
+`/api/v1/health`); set `BANKSHIELD_API_KEY`, `BANKSHIELD_WEBHOOK_URL`
+and `BANKSHIELD_WEBHOOK_SECRET` in the Render dashboard — secrets are
+never committed. Note: SQLite on the free tier is ephemeral.
 
 Admin endpoints (alerts, demo, scenarios, audit) require header
 `X-API-Key` when `BANKSHIELD_API_KEY` is set — never hardcode or share
@@ -117,6 +126,13 @@ GET  /api/v1/scenarios              list AI-attack scenarios
 POST /api/v1/scenarios/run          run all scenarios (admin)
 POST /api/v1/scenarios/{name}/run   credential_stuffing / deepfake_approval /
                                     prompt_injection / adaptive_fraud / mule_network
+GET  /api/v1/events/stream          SSE live feed (?once=1 = snapshot)
+GET  /api/v1/events/history         buffered recent events
+GET  /api/v1/velocity/{account}     persistent velocity counters
+GET  /api/v1/webhooks/status        webhook config + delivery log (admin)
+POST /api/v1/webhooks/test          send signed test webhook (admin)
+GET  /api/v1/incident/report.json   incident report draft (admin)
+GET  /api/v1/incident/report.md     incident report Markdown (admin)
 ```
 
 Example response:
@@ -139,9 +155,11 @@ Example response:
 
 FastAPI core → explainable rule engine + pure-stdlib isolation-forest
 anomaly assist (capped, explained, never the sole blocker) + mule-graph
-analysis (velocity counters in memory, decisions/alerts/audit in SQLite)
-→ black-gold SOC dashboard with charts. API-key admin auth + per-IP rate
-limiting protect the prototype's own API. Docker support included.
+analysis + persistent velocity counters (SQLite, Redis-ready interface)
++ SSE event bus + signed webhooks → black-gold SOC dashboard with charts,
+live feed and wired analyst actions. Decisions/alerts/audit/webhook log
+in SQLite. API-key admin auth + per-IP rate limiting. Docker + Render
+config included.
 
 ## Roadmap
 
@@ -149,9 +167,12 @@ limiting protect the prototype's own API. Docker support included.
 - [x] v0.2.0 — Isolation-forest anomaly assist, mule graph, learned behaviour
       profiles, alert workflow (assign/escalate/notes/SLA), admin API-key auth,
       rate limiting, Docker, charts dashboard, 5 AI-attack scenarios, 28 tests
-- [ ] Phase 3 — Redis velocity, analyst case view, beneficiary cooling workflows
+- [x] Phase 2 (v0.3.0) — SSE live feed, persistent velocity counters
+      (Redis-ready), signed webhooks, dashboard analyst actions, incident
+      export, Render config, 42 tests
+- [ ] Phase 3 — Analyst case view, beneficiary cooling workflows
 - [ ] Phase 4 — Gradient-boosting assist on synthetic labelled data
-- [ ] Phase 5 — Live demo deploy + incident-report draft export
+- [ ] Phase 5 — Live demo deploy verification + hardening
 
 ## Limitations (honest list)
 

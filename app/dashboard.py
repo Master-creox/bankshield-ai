@@ -1,13 +1,13 @@
-"""Black-gold SOC dashboard v0.2 (server-rendered, no external assets).
+"""Black-gold SOC dashboard v0.3 (Phase 2) (server-rendered, no external assets).
 
-Charts are drawn with inline SVG from /api/v1/stats/series — no CDN,
-no tracking, works offline. Live auto-refresh every 10 seconds.
+Charts from /api/v1/stats/series — no CDN, no tracking. Phase 2: SSE live
+feed, analyst alert actions wired to the API, incident export, webhook status.
 """
 
 DASHBOARD_HTML = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BankShield AI — SOC Dashboard v0.2</title>
+<title>BankShield AI — SOC Dashboard v0.3</title>
 <style>
   body{background:#0a0a0c;color:#f5eeda;font-family:system-ui,Segoe UI,Roboto,sans-serif;margin:0;padding:24px}
   h1{color:#e8b93e;margin:0 0 4px} .sub{color:#b8ab8a;margin-bottom:20px}
@@ -28,8 +28,12 @@ DASHBOARD_HTML = """<!DOCTYPE html>
   .bar-row{display:flex;align-items:center;gap:8px;margin:6px 0;font-size:13px}
   .bar-row .name{width:190px;color:#b8ab8a;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .bar{height:14px;background:#e8b93e;border-radius:4px;min-width:2px}
+  .small{padding:6px 10px;font-size:12px;margin:2px}
+  #feed{max-height:260px;overflow:auto;font-size:13px}
+  #feed div{padding:6px 0;border-bottom:1px solid #ffffff14}
+  .live{color:#7dd87d;font-weight:700}
 </style></head><body>
-<h1>🛡️ BankShield AI <span style="font-size:16px;color:#b8ab8a">v0.2</span></h1>
+<h1>🛡️ BankShield AI <span style="font-size:16px;color:#b8ab8a">v0.3 · Phase 2</span></h1>
 <div class="sub">Real-time bank fraud firewall — defensive prototype · synthetic data only · paisa jaane se pehle transaction roko</div>
 <div class="cards" id="cards"></div>
 <div class="grid">
@@ -39,7 +43,17 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 </div>
 <button onclick="runDemo()">▶ Run 1,113-transaction attack simulation</button>
 <button class="ghost" onclick="runScenarios()">▶ Run AI-attack scenarios</button>
+<button class="ghost" onclick="exportIncident('json')">⬇ Incident JSON</button>
+<button class="ghost" onclick="exportIncident('md')">⬇ Incident Markdown</button>
+<button class="ghost" onclick="webhookTest()">Webhook test</button>
 <input id="apikey" type="password" placeholder="API key (if configured)" size="22">
+<div class="grid" style="margin-top:20px">
+  <div class="panel"><h3>Live event feed <span class="live" id="livestate">● connecting…</span></h3><div id="feed"></div></div>
+  <div class="panel"><h3>Webhook notifications</h3><div id="webhook" class="note">Checking…</div></div>
+</div>
+<h3 style="color:#e8b93e">Analyst alert queue</h3>
+<table><thead><tr><th>ID</th><th>Priority</th><th>Severity</th><th>Account</th><th>Status</th><th>Assignee</th><th>Actions</th></tr></thead>
+<tbody id="alerts"></tbody></table>
 <pre id="demo" style="display:none"></pre>
 <h3 style="color:#e8b93e">Recent decisions</h3>
 <table><thead><tr><th>Transaction</th><th>Account</th><th>Amount (₹)</th><th>Score</th><th>Decision</th><th>Top signal</th></tr></thead>
@@ -88,6 +102,69 @@ async function post(path){
 }
 function runDemo(){post('/api/v1/demo/run');}
 function runScenarios(){post('/api/v1/scenarios/run');}
-refresh(); setInterval(refresh, 10000);
+async function alertAction(id, action){
+  const body={action:action, actor:'dashboard-analyst'};
+  if(action==='assign') body.assignee='dashboard-analyst';
+  const r=await fetch('/api/v1/alerts/'+id+'/action',{method:'POST',
+    headers:{'Content-Type':'application/json',...headers()},
+    body:JSON.stringify(body)});
+  const el=document.getElementById('demo'); el.style.display='block';
+  el.textContent=JSON.stringify(await r.json(),null,2); refresh();
+}
+async function refreshAlerts(){
+  try{
+    const a=await (await fetch('/api/v1/alerts',{headers:headers()})).json();
+    if(!Array.isArray(a)) throw new Error('auth');
+    document.getElementById('alerts').innerHTML=a.slice(0,15).map(x=>
+      `<tr><td>${x.id}</td><td>${x.priority||'P2'}</td><td>${x.severity}</td>`+
+      `<td>${x.account_id}</td><td>${x.status}</td><td>${x.assignee||'—'}</td>`+
+      `<td>${['assign','escalate','release','confirm_fraud','freeze'].map(act=>
+        `<button class="small ghost" onclick="alertAction(${x.id},'${act}')">${act.replace('_',' ')}</button>`).join('')}</td></tr>`).join('')
+      || '<tr><td colspan="7">No alerts yet — run the simulation.</td></tr>';
+  }catch(e){
+    document.getElementById('alerts').innerHTML=
+      '<tr><td colspan="7">Enter API key to load the alert queue.</td></tr>';
+  }
+}
+async function refreshWebhook(){
+  try{
+    const w=await (await fetch('/api/v1/webhooks/status',{headers:headers()})).json();
+    document.getElementById('webhook').textContent = w.enabled
+      ? `Enabled · signed=${w.signed} · ${w.deliveries.length} recent deliveries`
+      : 'Not configured — set BANKSHIELD_WEBHOOK_URL (+ BANKSHIELD_WEBHOOK_SECRET for HMAC signing).';
+  }catch(e){ document.getElementById('webhook').textContent='Enter API key to view webhook status.'; }
+}
+async function webhookTest(){
+  const r=await fetch('/api/v1/webhooks/test',{method:'POST',headers:headers()});
+  const el=document.getElementById('demo'); el.style.display='block';
+  el.textContent=JSON.stringify(await r.json(),null,2); refreshWebhook();
+}
+async function exportIncident(kind){
+  const r=await fetch('/api/v1/incident/report.'+kind,{headers:headers()});
+  const text=await r.text();
+  const blob=new Blob([text],{type:kind==='json'?'application/json':'text/markdown'});
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
+  a.download='bankshield-incident-report.'+kind; a.click();
+}
+function connectFeed(){
+  const k=document.getElementById('apikey').value;
+  const src=new EventSource('/api/v1/events/stream'+(k?'?api_key='+encodeURIComponent(k):''));
+  const feed=document.getElementById('feed');
+  src.onopen=()=>{document.getElementById('livestate').textContent='● live (SSE)';};
+  src.onerror=()=>{document.getElementById('livestate').textContent='● reconnecting…';};
+  ['transaction_scored','login_scored','alert_action','demo_run','webhook_test'].forEach(t=>{
+    src.addEventListener(t,ev=>{
+      const e=JSON.parse(ev.data);
+      const div=document.createElement('div');
+      div.textContent=`${e.ts} · ${e.type} · ${JSON.stringify(e.data)}`;
+      feed.prepend(div);
+      while(feed.children.length>40) feed.lastChild.remove();
+      refresh();
+    });
+  });
+}
+const _refresh=refresh;
+refresh=async function(){ await _refresh(); refreshAlerts(); refreshWebhook(); };
+refresh(); setInterval(refresh, 10000); connectFeed();
 </script></body></html>
 """
