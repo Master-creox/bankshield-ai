@@ -45,6 +45,13 @@ BankShield AI watches that behaviour.
 | **Geo-velocity (v0.4)** | Haversine impossible-travel speed check on login |
 | **Customer notifications (v0.4)** | Hold/block/step-up templates (EN + Hinglish), preview only |
 | **Feedback loop (v0.4)** | Analyst confirm/release adjusts signal weights ±1, clamped ±5, audited |
+| **Multi-tenant isolation (Phase 3 v0.5)** | `X-Tenant-Id` scoping: decisions/alerts/cases/profiles/velocity/graph never cross banks |
+| **Channel risk profiles (v0.5)** | UPI / IMPS / NEFT / RTGS / card limits, velocity norms, RTGS call-back signal |
+| **SIM-swap + device change (v0.5)** | Recent SIM/device change, SIM+device combo (account-takeover pattern), auto-hold on high value |
+| **Beneficiary cooling (v0.5)** | Per-channel new-payee cooling window + cap, enforced HOLD above cap |
+| **Customer risk profile (v0.5)** | Risk rating + KYC + account age + dormancy score with recommendation |
+| **Graph export + PDF (v0.5)** | Mule network JSON export + dashboard SVG visualization, stdlib PDF incident report |
+| **SDK + OpenAPI examples (v0.5)** | Stdlib Python client (`sdk/`), schema examples in `/docs`, `docs/openapi-examples.md` |
 
 ## Response engine
 
@@ -205,7 +212,11 @@ config included.
 - [x] Phase 2 Upgrade (v0.4.0) — RBAC roles, case management, threat-intel
       blocklist, geo-velocity, customer notification templates, feedback
       loop, benchmark, Postgres-ready DB abstraction, 55 tests
-- [ ] Phase 3 — Beneficiary cooling workflows, live Postgres verification
+- [x] Phase 3 (v0.5.0) — Multi-tenant bank isolation, channel risk profiles
+      (UPI/IMPS/NEFT/RTGS/card), SIM-swap/device-change signals, beneficiary
+      cooling enforcement, customer risk profile, mule graph export +
+      dashboard visualization, PDF incident export, Python SDK, OpenAPI
+      examples, 67 tests
 - [ ] Phase 4 — Gradient-boosting assist on synthetic labelled data
 - [ ] Phase 5 — Live demo deploy verification + hardening
 

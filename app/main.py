@@ -1,4 +1,4 @@
-"""BankShield AI — FastAPI core (v0.4, Phase 2 Upgrade).
+"""BankShield AI — FastAPI core (v0.5, Phase 3).
 
 Defensive prototype. Synthetic data only. No real bank system is
 connected, scanned or touched.
@@ -11,7 +11,7 @@ import secrets as _secrets
 from datetime import datetime, timezone
 
 from fastapi import Depends, FastAPI, Header, HTTPException
-from fastapi.responses import HTMLResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from .dashboard import DASHBOARD_HTML
@@ -27,10 +27,13 @@ from .threat_intel import ThreatIntel, parse_blocklist
 from .events import EventBus, sse_format
 from .incident import build_incident_report, incident_markdown
 from .store import Store
+from .channels import CHANNEL_PROFILES, channel_profile, cooling_enforcement, normalize_channel
+from .pdf_report import markdown_to_pdf
+from .tenancy import DEFAULT_TENANT, normalize_tenant, tenant_key
 from .velocity import make_velocity_counters
 from .webhooks import WebhookNotifier
 
-app = FastAPI(title="BankShield AI", version="0.4.0",
+app = FastAPI(title="BankShield AI", version="0.5.0",
               description="Real-time bank fraud firewall prototype — synthetic data only.")
 app.state.rate_limiter = TokenBucketLimiter(
     int(os.environ.get("BANKSHIELD_RATE_LIMIT_PER_MIN", "300")))
@@ -58,18 +61,49 @@ def _publish(event_type: str, payload: dict, webhook: bool = False) -> dict:
         store.record_webhook(event_type, result)
     return event
 
-# Synthetic account registry (demo profiles; a real bank would load its own)
-PROFILES: dict[str, AccountProfile] = {
-    corporate_profile().account_id: corporate_profile(),
-    retail_profile().account_id: retail_profile(),
-}
+# Synthetic account registry, scoped per tenant (v0.5 isolation):
+# same account_id in two banks = two separate profiles/engines/graphs.
+PROFILES: dict[tuple[str, str], AccountProfile] = {}
+ENGINES: dict[str, RiskEngine] = {DEFAULT_TENANT: engine}
 
 
-def profile_for(account_id: str) -> AccountProfile:
-    return PROFILES.setdefault(account_id, AccountProfile(account_id=account_id))
+def engine_for(tenant_id: str = DEFAULT_TENANT) -> RiskEngine:
+    tenant = normalize_tenant(tenant_id)
+    if tenant not in ENGINES:
+        fresh = RiskEngine()
+        fresh.weight_adjustments = store.signal_adjustments()
+        ENGINES[tenant] = fresh
+    return ENGINES[tenant]
+
+
+def profile_for(account_id: str, tenant_id: str = DEFAULT_TENANT) -> AccountProfile:
+    tenant = normalize_tenant(tenant_id)
+    key = (tenant, account_id)
+    if key not in PROFILES:
+        if tenant == DEFAULT_TENANT and account_id == corporate_profile().account_id:
+            profile = corporate_profile()
+        elif tenant == DEFAULT_TENANT and account_id == retail_profile().account_id:
+            profile = retail_profile()
+        else:
+            profile = AccountProfile(account_id=account_id)
+        profile.tenant_id = tenant
+        PROFILES[key] = profile
+    return PROFILES[key]
+
+
+def tenant_of(header_value: str | None, body_value: str | None = None) -> str:
+    try:
+        return normalize_tenant(body_value or header_value)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
 
 
 class LoginEvent(BaseModel):
+    model_config = {"json_schema_extra": {"examples": [{
+        "tenant_id": "demo-bank", "account_id": "ACC-1001",
+        "device_id": "dev-1", "ip": "203.0.113.10", "country": "IN",
+        "sim_changed_hours_ago": 6, "failed_attempts_10m": 7}]}}
+    tenant_id: str | None = None
     account_id: str
     device_id: str
     ip: str
@@ -86,9 +120,19 @@ class LoginEvent(BaseModel):
     lon: float | None = None
     last_lat: float | None = None
     last_lon: float | None = None
+    sim_changed_hours_ago: float | None = None
+    device_changed_hours_ago: float | None = None
+    sim_swap_suspected: bool = False
 
 
 class TransactionEvent(BaseModel):
+    model_config = {"json_schema_extra": {"examples": [{
+        "tenant_id": "demo-bank", "transaction_id": "TXN-9001",
+        "from_account": "ACC-1001", "to_account": "ACC-2002",
+        "amount": 75000, "channel": "upi",
+        "beneficiary_added_minutes_ago": 20,
+        "sim_changed_hours_ago": 5}]}}
+    tenant_id: str | None = None
     transaction_id: str
     from_account: str
     to_account: str
@@ -109,13 +153,18 @@ class TransactionEvent(BaseModel):
     prompt_injection_attempt: bool = False
     api_requests_per_minute: int = 0
     headless_browser: bool = False
+    sim_changed_hours_ago: float | None = None
+    device_changed_hours_ago: float | None = None
+    sim_swap_suspected: bool = False
 
 
 class BeneficiaryCheck(BaseModel):
+    tenant_id: str | None = None
     account_id: str
     payee_account: str
     amount: float = Field(gt=0)
     added_minutes_ago: float
+    channel: str = "net_banking"
 
 
 class MakerCheckerCheck(BaseModel):
@@ -142,8 +191,10 @@ def dashboard() -> str:
 
 @app.get("/api/v1/health")
 def health() -> dict:
-    return {"status": "ok", "service": "bankshield-ai", "version": "0.4.0",
-            "phase": "2-upgrade",
+    return {"status": "ok", "service": "bankshield-ai", "version": "0.5.0",
+            "phase": "3",
+            "multi_tenant": True, "default_tenant": DEFAULT_TENANT,
+            "channels": sorted(CHANNEL_PROFILES),
             "data": "synthetic only", "prototype": True,
             "admin_auth_enabled": api_key_configured(),
             "rate_limit_per_min": app.state.rate_limiter.limit,
@@ -159,9 +210,11 @@ def health() -> dict:
 
 
 @app.post("/api/v1/events/login")
-def score_login(event: LoginEvent) -> dict:
-    result = engine.score_login(
-        account_id=event.account_id, profile=profile_for(event.account_id),
+def score_login(event: LoginEvent,
+                x_tenant_id: str | None = Header(default=None)) -> dict:
+    tenant = tenant_of(x_tenant_id, event.tenant_id)
+    result = engine_for(tenant).score_login(
+        account_id=event.account_id, profile=profile_for(event.account_id, tenant),
         device_id=event.device_id, ip=event.ip, country=event.country,
         home_country=event.home_country,
         failed_attempts_10m=event.failed_attempts_10m,
@@ -173,60 +226,74 @@ def score_login(event: LoginEvent) -> dict:
         headless_browser=event.headless_browser,
         ip_blocklisted=threat_intel.check(event.ip)["blocklisted"],
         lat=event.lat, lon=event.lon,
-        last_lat=event.last_lat, last_lon=event.last_lon)
-    _publish("login_scored", {"account_id": event.account_id,
+        last_lat=event.last_lat, last_lon=event.last_lon,
+        sim_changed_hours_ago=event.sim_changed_hours_ago,
+        device_changed_hours_ago=event.device_changed_hours_ago,
+        sim_swap_suspected=event.sim_swap_suspected)
+    _publish("login_scored", {"tenant_id": tenant, "account_id": event.account_id,
                               "score": result.get("score"),
                               "decision": result.get("decision")},
              webhook=result.get("decision") in ("HOLD", "BLOCK"))
-    return {"account_id": event.account_id, **result}
+    return {"tenant_id": tenant, "account_id": event.account_id, **result}
 
 
 @app.post("/api/v1/transactions/score")
-def score_transaction(event: TransactionEvent) -> dict:
+def score_transaction(event: TransactionEvent,
+                      x_tenant_id: str | None = Header(default=None)) -> dict:
+    tenant = tenant_of(x_tenant_id, event.tenant_id)
+    data = event.model_dump()
+    data["tenant_id"] = tenant
+    data["channel"] = normalize_channel(event.channel)
     txn = TxnEvent(ts=datetime.now(timezone.utc),
                    ip_blocklisted=threat_intel.check(event.ip)["blocklisted"],
-                   **event.model_dump())
-    result = engine.score_transaction(txn, profile_for(event.from_account))
+                   **data)
+    result = engine_for(tenant).score_transaction(
+        txn, profile_for(event.from_account, tenant))
     store.save_decision(event.transaction_id, event.from_account, event.amount,
-                        result["score"], result["decision"], result["signals"])
+                        result["score"], result["decision"], result["signals"],
+                        tenant_id=tenant)
     if result["decision"] == "ALLOW":
-        profile_for(event.from_account).learn(
+        profile_for(event.from_account, tenant).learn(
             event.amount, txn.ts.hour, event.device_id, event.to_account)
     counters = {
-        "account_1h": velocity.incr(f"account:{event.from_account}", event.amount, 3600),
-        "account_10m": velocity.incr(f"account:{event.from_account}", event.amount, 600),
-        "payee_1h": velocity.incr(f"payee:{event.to_account}", event.amount, 3600),
+        "account_1h": velocity.incr(tenant_key(tenant, "account", event.from_account), event.amount, 3600),
+        "account_10m": velocity.incr(tenant_key(tenant, "account", event.from_account), event.amount, 600),
+        "payee_1h": velocity.incr(tenant_key(tenant, "payee", event.to_account), event.amount, 3600),
     }
     if event.ip:
-        counters["ip_10m"] = velocity.incr(f"ip:{event.ip}", 0, 600)
+        counters["ip_10m"] = velocity.incr(tenant_key(tenant, "ip", event.ip), 0, 600)
     _publish("transaction_scored",
-             {"transaction_id": event.transaction_id,
+             {"tenant_id": tenant, "transaction_id": event.transaction_id,
               "account_id": event.from_account, "amount": event.amount,
               "score": result["score"], "decision": result["decision"],
               "signals": [sig["rule"] for sig in result["signals"]]},
              webhook=result["decision"] in ("HOLD", "BLOCK"))
     notification = render_notification(result["decision"], event.amount,
                                        event.transaction_id)
-    return {"transaction_id": event.transaction_id, **result,
+    return {"tenant_id": tenant, "transaction_id": event.transaction_id, **result,
             "velocity": counters,
             "customer_notification_preview": notification}
 
 
 @app.post("/api/v1/beneficiaries/check")
-def check_beneficiary(check: BeneficiaryCheck) -> dict:
-    cooling = check.added_minutes_ago < 60
-    risk = 0
-    reasons = []
-    if cooling and check.amount >= 100_000:
-        risk, reasons = 70, ["Large first transfer inside 60-minute cooling period — hold recommended"]
-    elif cooling:
+def check_beneficiary(check: BeneficiaryCheck,
+                      x_tenant_id: str | None = Header(default=None)) -> dict:
+    tenant = tenant_of(x_tenant_id, check.tenant_id)
+    enforcement = cooling_enforcement(check.channel, check.amount,
+                                      check.added_minutes_ago)
+    risk, reasons = 0, []
+    if enforcement["enforced"]:
+        risk, reasons = 80, [enforcement["reason"] + " — HOLD enforced"]
+    elif enforcement["cooling_active"]:
         risk, reasons = 35, ["New beneficiary inside cooling period — step-up recommended"]
-    senders = engine.payee_senders.get(check.payee_account, set())
+    senders = engine_for(tenant).payee_senders.get(check.payee_account, set())
     if len(senders) >= 5:
         risk = min(100, risk + 25)
         reasons.append(f"Payee received from {len(senders)} unrelated senders (mule fan-in)")
-    return {"payee_account": check.payee_account, "risk": risk,
-            "cooling_active": cooling, "reasons": reasons}
+    return {"tenant_id": tenant, "payee_account": check.payee_account,
+            "risk": risk, "cooling_active": enforcement["cooling_active"],
+            "cooling_enforced": enforcement["enforced"],
+            "cooling": enforcement, "reasons": reasons}
 
 
 @app.post("/api/v1/maker-checker/verify")
@@ -243,13 +310,16 @@ def verify_maker_checker(check: MakerCheckerCheck) -> dict:
 
 
 @app.get("/api/v1/alerts", dependencies=[Depends(require_role("viewer"))])
-def list_alerts(status: str | None = None) -> list:
-    return store.alerts(status)
+def list_alerts(status: str | None = None,
+                x_tenant_id: str | None = Header(default=None)) -> list:
+    return store.alerts(status, tenant_of(x_tenant_id) if x_tenant_id else None)
 
 
 @app.get("/api/v1/alerts/{alert_id}", dependencies=[Depends(require_role("viewer"))])
-def alert_detail(alert_id: int) -> dict:
-    alert = store.alert_detail(alert_id)
+def alert_detail(alert_id: int,
+                 x_tenant_id: str | None = Header(default=None)) -> dict:
+    alert = store.alert_detail(
+        alert_id, tenant_of(x_tenant_id) if x_tenant_id else None)
     if alert is None:
         raise HTTPException(404, "alert not found")
     return alert
@@ -257,20 +327,24 @@ def alert_detail(alert_id: int) -> dict:
 
 @app.post("/api/v1/alerts/{alert_id}/action",
           dependencies=[Depends(require_role("analyst"))])
-def alert_action(alert_id: int, body: AlertAction) -> dict:
+def alert_action(alert_id: int, body: AlertAction,
+                 x_tenant_id: str | None = Header(default=None)) -> dict:
     if body.action not in ("release", "confirm_fraud", "freeze",
                            "assign", "escalate", "note"):
         raise HTTPException(422, "unknown alert action")
     try:
-        updated = store.alert_action(alert_id, body.action, body.actor,
-                                     assignee=body.assignee, note=body.note)
+        updated = store.alert_action(
+            alert_id, body.action, body.actor, assignee=body.assignee,
+            note=body.note,
+            tenant_id=tenant_of(x_tenant_id) if x_tenant_id else None)
     except ValueError as exc:
         raise HTTPException(409, str(exc))
     if updated is None:
         raise HTTPException(404, "alert not found")
     feedback = store.apply_feedback(alert_id, body.action, body.actor)
     if feedback:
-        engine.weight_adjustments = store.signal_adjustments()
+        for tenant_engine in ENGINES.values():
+            tenant_engine.weight_adjustments = store.signal_adjustments()
         updated["feedback_adjustments"] = feedback
     _publish("alert_action", {"alert_id": alert_id, "action": body.action,
                               "actor": body.actor, "status": updated["status"]},
@@ -284,35 +358,80 @@ def audit_log(limit: int = 50) -> list:
 
 
 @app.get("/api/v1/accounts/{account_id}/risk")
-def account_risk(account_id: str) -> dict:
-    profile = profile_for(account_id)
-    recent = [d for d in store.recent_decisions(100) if d["account_id"] == account_id][:10]
-    return {**profile.summary(), "recent_decisions": recent}
+def account_risk(account_id: str,
+                 x_tenant_id: str | None = Header(default=None)) -> dict:
+    tenant = tenant_of(x_tenant_id)
+    profile = profile_for(account_id, tenant)
+    recent = [d for d in store.recent_decisions(100, tenant)
+              if d["account_id"] == account_id][:10]
+    return {**profile.summary(), **profile.customer_risk(),
+            "recent_decisions": recent}
+
+
+@app.get("/api/v1/customers/{account_id}/risk-profile")
+def customer_risk_profile(account_id: str,
+                          x_tenant_id: str | None = Header(default=None)) -> dict:
+    tenant = tenant_of(x_tenant_id)
+    profile = profile_for(account_id, tenant)
+    decisions = [d for d in store.recent_decisions(200, tenant)
+                 if d["account_id"] == account_id]
+    held = sum(1 for d in decisions if d["decision"] in ("HOLD", "BLOCK"))
+    return {"tenant_id": tenant, **profile.summary(),
+            **profile.customer_risk(),
+            "scored_transactions": len(decisions),
+            "held_or_blocked": held,
+            "recommendation": ("enhanced monitoring + call-back for high value"
+                               if profile.customer_risk()["customer_risk_band"] == "HIGH"
+                               else "standard monitoring")}
 
 
 @app.get("/api/v1/graph/mule-suspects")
-def mule_suspects() -> list:
-    return engine.graph.suspects()
+def mule_suspects(x_tenant_id: str | None = Header(default=None)) -> list:
+    return engine_for(tenant_of(x_tenant_id)).graph.suspects()
 
 
 @app.get("/api/v1/graph/summary")
-def graph_summary() -> dict:
-    return engine.graph.summary()
+def graph_summary(x_tenant_id: str | None = Header(default=None)) -> dict:
+    tenant = tenant_of(x_tenant_id)
+    return {"tenant_id": tenant, **engine_for(tenant).graph.summary()}
+
+
+@app.get("/api/v1/graph/export")
+def graph_export(x_tenant_id: str | None = Header(default=None)) -> dict:
+    tenant = tenant_of(x_tenant_id)
+    return {"tenant_id": tenant, **engine_for(tenant).graph.export()}
 
 
 @app.get("/api/v1/stats")
-def stats() -> dict:
-    return store.stats()
+def stats(x_tenant_id: str | None = Header(default=None)) -> dict:
+    return store.stats(tenant_of(x_tenant_id) if x_tenant_id else None)
 
 
 @app.get("/api/v1/stats/series")
-def stats_series() -> dict:
-    return store.series()
+def stats_series(x_tenant_id: str | None = Header(default=None)) -> dict:
+    return store.series(tenant_of(x_tenant_id) if x_tenant_id else None)
 
 
 @app.get("/api/v1/decisions")
-def decisions(limit: int = 20) -> list:
-    return store.recent_decisions(min(limit, 100))
+def decisions(limit: int = 20,
+              x_tenant_id: str | None = Header(default=None)) -> list:
+    return store.recent_decisions(
+        min(limit, 100), tenant_of(x_tenant_id) if x_tenant_id else None)
+
+
+@app.get("/api/v1/tenants")
+def list_tenants() -> dict:
+    return {"default_tenant": DEFAULT_TENANT,
+            "active_engines": sorted(ENGINES),
+            "tenants_with_decisions": store.tenants(),
+            "isolation": "decisions/alerts/cases/profiles/velocity/graph "
+                         "are tenant-scoped (X-Tenant-Id header)"}
+
+
+@app.get("/api/v1/channels")
+def list_channels() -> dict:
+    return {"channels": [channel_profile(name) for name in CHANNEL_PROFILES],
+            "note": "prototype scoring defaults, not any bank's real limits"}
 
 
 @app.post("/api/v1/demo/run", dependencies=[Depends(require_role("admin"))])
@@ -368,10 +487,14 @@ async def events_stream(once: int = 0, api_key: str | None = None):
 
 
 @app.get("/api/v1/velocity/{account_id}")
-def velocity_snapshot(account_id: str) -> dict:
-    return {"account_id": account_id, "backend": velocity.backend,
-            "account_10m": velocity.snapshot(f"account:{account_id}", 600),
-            "account_1h": velocity.snapshot(f"account:{account_id}", 3600)}
+def velocity_snapshot(account_id: str,
+                      x_tenant_id: str | None = Header(default=None)) -> dict:
+    tenant = tenant_of(x_tenant_id)
+    key = tenant_key(tenant, "account", account_id)
+    return {"tenant_id": tenant, "account_id": account_id,
+            "backend": velocity.backend,
+            "account_10m": velocity.snapshot(key, 600),
+            "account_1h": velocity.snapshot(key, 3600)}
 
 
 @app.get("/api/v1/webhooks/status", dependencies=[Depends(require_role("viewer"))])
@@ -382,7 +505,7 @@ def webhook_status() -> dict:
 @app.post("/api/v1/webhooks/test", dependencies=[Depends(require_role("admin"))])
 def webhook_test() -> dict:
     result = webhooks.send("webhook_test",
-                           {"service": "bankshield-ai", "version": "0.4.0",
+                           {"service": "bankshield-ai", "version": "0.5.0",
                             "data": "synthetic only"})
     store.record_webhook("webhook_test", result)
     _publish("webhook_test", result)
@@ -409,6 +532,16 @@ def incident_md() -> PlainTextResponse:
                  "attachment; filename=bankshield-incident-report.md"})
 
 
+@app.get("/api/v1/incident/report.pdf",
+         dependencies=[Depends(require_role("analyst"))])
+def incident_pdf() -> Response:
+    report = incident_json()
+    pdf = markdown_to_pdf(incident_markdown(report))
+    return Response(pdf, media_type="application/pdf",
+                    headers={"Content-Disposition":
+                             "attachment; filename=bankshield-incident-report.pdf"})
+
+
 @app.get("/api/v1/scenarios")
 def list_scenarios() -> dict:
     return {"scenarios": sorted(SCENARIOS), "data": "synthetic only"}
@@ -430,6 +563,7 @@ def scenario_run(name: str) -> dict:
 
 # --- v0.4 Phase 2 Upgrade: cases, threat intel, notifications, feedback ---
 class CaseCreate(BaseModel):
+    tenant_id: str | None = None
     title: str
     account_id: str | None = None
     priority: str = "P2"
@@ -469,15 +603,18 @@ def whoami(x_api_key: str | None = Header(default=None)) -> dict:
 
 
 @app.get("/api/v1/cases", dependencies=[Depends(require_role("viewer"))])
-def list_cases(status: str | None = None) -> list:
-    return store.cases(status)
+def list_cases(status: str | None = None,
+               x_tenant_id: str | None = Header(default=None)) -> list:
+    return store.cases(status, tenant_of(x_tenant_id) if x_tenant_id else None)
 
 
 @app.post("/api/v1/cases", dependencies=[Depends(require_role("analyst"))])
-def create_case(body: CaseCreate) -> dict:
+def create_case(body: CaseCreate,
+                x_tenant_id: str | None = Header(default=None)) -> dict:
+    tenant = tenant_of(x_tenant_id, body.tenant_id)
     case = store.create_case(body.title, body.account_id, body.priority,
                              body.assignee, body.summary, body.alert_ids,
-                             body.actor)
+                             body.actor, tenant_id=tenant)
     _publish("case_created", {"case_id": case["id"], "title": body.title,
                               "alerts": case["alert_count"]})
     return case
@@ -485,8 +622,10 @@ def create_case(body: CaseCreate) -> dict:
 
 @app.get("/api/v1/cases/{case_id}",
          dependencies=[Depends(require_role("viewer"))])
-def case_detail(case_id: int) -> dict:
-    case = store.case_detail(case_id)
+def case_detail(case_id: int,
+                x_tenant_id: str | None = Header(default=None)) -> dict:
+    case = store.case_detail(
+        case_id, tenant_of(x_tenant_id) if x_tenant_id else None)
     if case is None:
         raise HTTPException(404, "case not found")
     return case
@@ -574,6 +713,7 @@ def feedback_weights() -> dict:
           dependencies=[Depends(require_role("admin"))])
 def feedback_reset() -> dict:
     removed = store.reset_feedback()
-    engine.weight_adjustments = {}
+    for tenant_engine in ENGINES.values():
+        tenant_engine.weight_adjustments = {}
     _publish("feedback_reset", {"rules_reset": removed})
     return {"rules_reset": removed}

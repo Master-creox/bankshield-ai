@@ -1,4 +1,4 @@
-"""Black-gold SOC dashboard v0.4 (Phase 2 Upgrade) (server-rendered, no external assets).
+"""Black-gold SOC dashboard v0.5 (Phase 3) (server-rendered, no external assets).
 
 Charts from /api/v1/stats/series — no CDN, no tracking. Phase 2: SSE live
 feed, analyst alert actions wired to the API, incident export, webhook status.
@@ -7,7 +7,7 @@ feed, analyst alert actions wired to the API, incident export, webhook status.
 DASHBOARD_HTML = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BankShield AI — SOC Dashboard v0.4</title>
+<title>BankShield AI — SOC Dashboard v0.5</title>
 <style>
   body{background:#0a0a0c;color:#f5eeda;font-family:system-ui,Segoe UI,Roboto,sans-serif;margin:0;padding:24px}
   h1{color:#e8b93e;margin:0 0 4px} .sub{color:#b8ab8a;margin-bottom:20px}
@@ -33,7 +33,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
   #feed div{padding:6px 0;border-bottom:1px solid #ffffff14}
   .live{color:#7dd87d;font-weight:700}
 </style></head><body>
-<h1>🛡️ BankShield AI <span style="font-size:16px;color:#b8ab8a">v0.4 · Phase 2 Upgrade</span></h1>
+<h1>🛡️ BankShield AI <span style="font-size:16px;color:#b8ab8a">v0.5 · Phase 3</span></h1>
 <div class="sub">Real-time bank fraud firewall — defensive prototype · synthetic data only · paisa jaane se pehle transaction roko</div>
 <div class="cards" id="cards"></div>
 <div class="grid">
@@ -45,6 +45,8 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 <button class="ghost" onclick="runScenarios()">▶ Run AI-attack scenarios</button>
 <button class="ghost" onclick="exportIncident('json')">⬇ Incident JSON</button>
 <button class="ghost" onclick="exportIncident('md')">⬇ Incident Markdown</button>
+<button class="ghost" onclick="exportIncident('pdf')">⬇ Incident PDF</button>
+<input id="tenant" placeholder="Tenant ID (bank)" value="default-bank" size="18" onchange="refresh()">
 <button class="ghost" onclick="webhookTest()">Webhook test</button>
 <input id="apikey" type="password" placeholder="API key (if configured)" size="22">
 <div class="grid" style="margin-top:20px">
@@ -52,6 +54,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
   <div class="panel"><h3>Threat intel + feedback weights</h3><div id="intel" class="note">Loading…</div></div>
   <div class="panel"><h3>Live event feed <span class="live" id="livestate">● connecting…</span></h3><div id="feed"></div></div>
   <div class="panel"><h3>Webhook notifications</h3><div id="webhook" class="note">Checking…</div></div>
+</div>
+<div class="grid">
+  <div class="panel"><h3>Mule network graph (tenant-scoped)</h3><div id="graphviz" class="note">Loading graph…</div></div>
+  <div class="panel"><h3>Payment channel risk profiles</h3><div id="channels" class="note">Loading channels…</div></div>
 </div>
 <h3 style="color:#e8b93e">Analyst alert queue</h3>
 <table><thead><tr><th>ID</th><th>Priority</th><th>Severity</th><th>Account</th><th>Status</th><th>Assignee</th><th>Actions</th></tr></thead>
@@ -61,36 +67,37 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 <table><thead><tr><th>Transaction</th><th>Account</th><th>Amount (₹)</th><th>Score</th><th>Decision</th><th>Top signal</th></tr></thead>
 <tbody id="rows"></tbody></table>
 <div class="note">Prototype only: all data is synthetic, no real bank system is connected.
-Decisions: 0–39 Allow · 40–64 Step-up · 65–84 Hold · 85–100 Block.
+Multi-tenant isolation via X-Tenant-Id · channels UPI/IMPS/NEFT/RTGS/card · SIM-swap + beneficiary cooling enforcement · Decisions: 0–39 Allow · 40–64 Step-up · 65–84 Hold · 85–100 Block.
 ML anomaly is an assist signal (capped), never the sole blocker. RBAC: viewer reads, analyst acts, admin runs demo/scenarios. Customer notifications are preview-only.</div>
 <script>
 function headers(){const k=document.getElementById('apikey').value;
-  return k?{'X-API-Key':k}:{};}
+  const t=document.getElementById('tenant')?.value||'default-bank';
+  return {'X-Tenant-Id':t, ...(k?{'X-API-Key':k}:{})};}
 function bars(el, items, max){
   el.innerHTML = items.map(i=>`<div class="bar-row"><div class="name">${i[0]}</div>`+
     `<div class="bar" style="width:${max?Math.max(2,i[1]/max*180):2}px"></div><div>${i[1]}</div></div>`).join('')
     || '<div class="note">No data yet — run the simulation.</div>';
 }
 async function refresh(){
-  const s = await (await fetch('/api/v1/stats')).json();
+  const s = await (await fetch('/api/v1/stats',{headers:headers()})).json();
   const cards = [['Scored',s.total],['Allowed',s.allowed],['Step-up',s.step_up],
                  ['Held',s.held],['Blocked',s.blocked],['Open alerts',s.open_alerts],
                  ['P1 alerts',s.p1_alerts],
                  ['Protected ₹', Number(s.protected).toLocaleString('en-IN')]];
   document.getElementById('cards').innerHTML =
     cards.map(c=>`<div class="card"><div class="n">${c[1]}</div><div class="l">${c[0]}</div></div>`).join('');
-  const series = await (await fetch('/api/v1/stats/series')).json();
+  const series = await (await fetch('/api/v1/stats/series',{headers:headers()})).json();
   const hist = series.score_histogram.map((v,i)=>[`${i*10}-${i*10+9}`, v]);
   bars(document.getElementById('hist'), hist, Math.max(...series.score_histogram,1));
   bars(document.getElementById('signals'),
        series.top_signals.map(t=>[t.rule,t.count]),
        Math.max(...series.top_signals.map(t=>t.count),1));
-  const mules = await (await fetch('/api/v1/graph/mule-suspects')).json();
+  const mules = await (await fetch('/api/v1/graph/mule-suspects',{headers:headers()})).json();
   document.getElementById('mules').innerHTML = mules.length
     ? mules.slice(0,6).map(m=>`<div class="bar-row"><div class="name">${m.account}</div>`+
       `<div class="bar" style="width:${m.risk_score*1.8}px"></div><div>${m.risk_score}</div></div>`).join('')
     : '<div class="note">No mule suspects yet.</div>';
-  const d = await (await fetch('/api/v1/decisions?limit=20')).json();
+  const d = await (await fetch('/api/v1/decisions?limit=20',{headers:headers()})).json();
   document.getElementById('rows').innerHTML = d.map(r=>
     `<tr><td>${r.transaction_id}</td><td>${r.account_id}</td>`+
     `<td>${Number(r.amount).toLocaleString('en-IN')}</td><td>${r.score}</td>`+
@@ -143,8 +150,8 @@ async function webhookTest(){
 }
 async function exportIncident(kind){
   const r=await fetch('/api/v1/incident/report.'+kind,{headers:headers()});
-  const text=await r.text();
-  const blob=new Blob([text],{type:kind==='json'?'application/json':'text/markdown'});
+  const text=kind==='pdf'?'':await r.text();
+  const blob=kind==='pdf'?await r.blob():new Blob([text],{type:kind==='json'?'application/json':'text/markdown'});
   const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
   a.download='bankshield-incident-report.'+kind; a.click();
 }
@@ -179,7 +186,27 @@ async function refreshPhase2(){
       ((f.weights||[]).slice(0,5).map(w=>`<br>${w.rule}: ${w.adjustment>0?'+':''}${w.adjustment}`).join(''));
   }catch(e){ document.getElementById('cases').textContent='Enter API key (viewer+) to load cases.'; }
 }
-refresh=async function(){ await _refresh(); refreshAlerts(); refreshWebhook(); refreshPhase2(); };
+async function refreshPhase3(){
+  try{
+    const g=await (await fetch('/api/v1/graph/export',{headers:headers()})).json();
+    const nodes=(g.nodes||[]).slice(0,18);
+    if(!nodes.length){document.getElementById('graphviz').textContent='No graph edges for this tenant yet — score transactions or run demo.';}
+    else{
+      const pos={}; const cx=260,cy=150,R=115;
+      nodes.forEach((n,i)=>{const a=2*Math.PI*i/nodes.length;pos[n.id]=[cx+R*Math.cos(a),cy+R*Math.sin(a)];});
+      const edges=(g.edges||[]).filter(e=>pos[e.source]&&pos[e.target]).slice(0,60)
+        .map(e=>`<line x1="${pos[e.source][0]}" y1="${pos[e.source][1]}" x2="${pos[e.target][0]}" y2="${pos[e.target][1]}" stroke="#e8b93e66" stroke-width="1.5"/>`).join('');
+      const circles=nodes.map(n=>`<g><circle cx="${pos[n.id][0]}" cy="${pos[n.id][1]}" r="${n.suspect?13:9}" fill="${n.suspect?'#ff5c5c':'#e8b93e'}"/><text x="${pos[n.id][0]}" y="${pos[n.id][1]-16}" fill="#f5eeda" font-size="9" text-anchor="middle">${n.id.slice(0,14)}</text></g>`).join('');
+      document.getElementById('graphviz').innerHTML=
+        `<svg viewBox="0 0 520 300" width="100%">${edges}${circles}</svg>`+
+        `<div class="note">${g.summary.accounts} accounts · ${g.summary.edges} transfers · ${g.summary.suspects} suspects (red)</div>`;
+    }
+    const ch=await (await fetch('/api/v1/channels')).json();
+    document.getElementById('channels').innerHTML=ch.channels.map(c=>
+      `${c.label}: limit ₹${Number(c.max_amount).toLocaleString('en-IN')} · cooling ${c.cooling_minutes}m / cap ₹${Number(c.cooling_cap).toLocaleString('en-IN')}`).join('<br>');
+  }catch(e){document.getElementById('graphviz').textContent='Graph unavailable.';}
+}
+refresh=async function(){ await _refresh(); refreshAlerts(); refreshWebhook(); refreshPhase2(); refreshPhase3(); };
 refresh(); setInterval(refresh, 10000); connectFeed();
 </script></body></html>
 """

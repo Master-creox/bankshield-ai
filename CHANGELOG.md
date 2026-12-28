@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.5.0 — 2026-12-29 (Phase 3)
+- Multi-tenant bank isolation via X-Tenant-Id (decisions/alerts/cases/
+  profiles/velocity/graph tenant-scoped, cross-tenant = not found)
+- Payment channel risk profiles: UPI/IMPS/NEFT/RTGS/card/net+mobile banking
+  (limits, velocity norms, RTGS high-value call-back signal)
+- SIM-swap + device-change signals, SIM+device combo, high-value auto-hold
+- Beneficiary cooling-period enforcement per channel (window + cap -> HOLD)
+- Customer risk profile (rating/KYC/account age/dormancy + recommendation)
+- Mule graph JSON export + dashboard SVG network visualization
+- PDF incident report export (stdlib PDF generator, draft only)
+- Python SDK client (stdlib) + example, OpenAPI schema examples + docs
+- 67 tests
+
 ## v0.4.0 — 2026-12-29 (Phase 2 Upgrade)
 - Analyst RBAC: viewer/analyst/admin env API keys (legacy key = admin)
 - Case management linking alerts (create/link/assign/escalate/close, audit)

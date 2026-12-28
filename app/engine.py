@@ -11,9 +11,10 @@ from datetime import datetime, timedelta, timezone
 
 from .anomaly import IsolationForestLite, baseline_samples, txn_features
 from .geo import geo_velocity
+from .channels import channel_profile, cooling_enforcement, normalize_channel
 from .graph import MuleGraph
 
-RULE_VERSION = "2.1.0"  # v0.4 Phase 2 Upgrade
+RULE_VERSION = "3.0.0"  # v0.5 Phase 3
 
 # Decision bands (blueprint section 4.6)
 BANDS = [(85, "BLOCK"), (65, "HOLD"), (40, "STEP_UP"), (0, "ALLOW")]
@@ -49,6 +50,12 @@ class AccountProfile:
     known_devices: set = field(default_factory=set)
     known_beneficiaries: set = field(default_factory=set)
     dormant_days: int = 0
+    # Customer risk profile (v0.5)
+    tenant_id: str = "default-bank"
+    customer_segment: str = "retail"  # retail | corporate | senior | student
+    kyc_level: str = "full"  # full | minimum | pending
+    account_age_days: int = 365
+    risk_rating: str = "low"  # low | medium | high
     # Learned behaviour (v0.2): updated only from ALLOWed transactions,
     # so an attack in progress cannot poison the baseline quickly.
     observed_amounts: list = field(default_factory=list)
@@ -81,7 +88,28 @@ class AccountProfile:
             "known_beneficiaries": len(self.known_beneficiaries),
             "learned_transactions": self.learned_transactions,
             "dormant_days": self.dormant_days,
+            "tenant_id": self.tenant_id,
+            "customer_segment": self.customer_segment,
+            "kyc_level": self.kyc_level,
+            "account_age_days": self.account_age_days,
+            "risk_rating": self.risk_rating,
         }
+
+    def customer_risk(self) -> dict:
+        score = {"low": 10, "medium": 35, "high": 65}.get(self.risk_rating, 10)
+        reasons = [f"bank risk rating: {self.risk_rating}"]
+        if self.kyc_level == "pending":
+            score += 25; reasons.append("KYC pending")
+        elif self.kyc_level == "minimum":
+            score += 12; reasons.append("minimum KYC only")
+        if self.account_age_days < 30:
+            score += 15; reasons.append(f"new account ({self.account_age_days} days)")
+        if self.dormant_days >= 90:
+            score += 10; reasons.append(f"dormant {self.dormant_days} days")
+        score = min(100, score)
+        band = "HIGH" if score >= 65 else "MEDIUM" if score >= 35 else "LOW"
+        return {"customer_risk_score": score, "customer_risk_band": band,
+                "reasons": reasons}
 
 
 @dataclass
@@ -110,6 +138,10 @@ class TxnEvent:
     api_requests_per_minute: int = 0
     headless_browser: bool = False
     ip_blocklisted: bool = False  # threat-intel match (v0.4)
+    tenant_id: str = "default-bank"  # multi-tenant isolation (v0.5)
+    sim_changed_hours_ago: float | None = None  # SIM-swap signal (v0.5)
+    device_changed_hours_ago: float | None = None
+    sim_swap_suspected: bool = False
 
 
 class VelocityTracker:
@@ -167,7 +199,10 @@ class RiskEngine:
                     ip_blocklisted: bool = False,
                     lat: float | None = None, lon: float | None = None,
                     last_lat: float | None = None,
-                    last_lon: float | None = None) -> dict:
+                    last_lon: float | None = None,
+                    sim_changed_hours_ago: float | None = None,
+                    device_changed_hours_ago: float | None = None,
+                    sim_swap_suspected: bool = False) -> dict:
         signals: list[Signal] = []
         if device_id not in profile.known_devices:
             signals.append(Signal("new_device", 15, "Login from a device never seen for this account"))
@@ -202,6 +237,9 @@ class RiskEngine:
                 f"{travel['distance_km']:.0f} km in "
                 f"{travel['minutes_since_last']:.0f} min "
                 f"({travel['implied_speed_kmh']:.0f} km/h)"))
+        signals += self._sim_device_signals(
+            sim_changed_hours_ago, device_changed_hours_ago,
+            sim_swap_suspected, new_device=device_id not in profile.known_devices)
         signals += self._bot_signals(api_requests_per_minute, headless_browser)
         result = self._result(signals)
         if travel:
@@ -327,9 +365,55 @@ class RiskEngine:
             signals.append(Signal("threat_intel_blocklisted_ip", 35,
                                   "Transaction IP is on the threat-intel blocklist"))
             auto_hold = True
+        # Payment-channel risk profile + cooling enforcement (v0.5)
+        channel = channel_profile(txn.channel)
+        if txn.amount > channel["max_amount"]:
+            signals.append(Signal(
+                "channel_limit_exceeded", 30,
+                f"Rs.{txn.amount:,.0f} exceeds {channel['label']} prototype "
+                f"limit Rs.{channel['max_amount']:,}"))
+            auto_hold = True
+        if channel["channel"] == "rtgs" and txn.amount >= 1_000_000:
+            signals.append(Signal(
+                "channel_high_value_rtgs", 10,
+                "High-value RTGS — call-back verification expected"))
+        if count10 > channel["velocity_count_10m"]:
+            signals.append(Signal(
+                "channel_velocity", 12,
+                f"{count10} {channel['label']} transactions in 10 minutes "
+                f"(channel norm {channel['velocity_count_10m']})"))
+        cooling = cooling_enforcement(txn.channel, txn.amount,
+                                      txn.beneficiary_added_minutes_ago)
+        if cooling["enforced"]:
+            signals.append(Signal("beneficiary_cooling_period", 25,
+                                  cooling["reason"] + " — held until cooling ends"))
+            auto_hold = True
+        # SIM-swap / device-change (v0.5)
+        sim_signals = self._sim_device_signals(
+            txn.sim_changed_hours_ago, txn.device_changed_hours_ago,
+            txn.sim_swap_suspected,
+            new_device=bool(txn.device_id and txn.device_id not in profile.known_devices))
+        signals += sim_signals
+        if any(s.rule in ("sim_swap_suspected", "sim_swap_recent")
+               for s in sim_signals) and txn.amount >= 50_000:
+            auto_hold = True
+        # Customer risk profile (v0.5)
+        customer = profile.customer_risk()
+        if customer["customer_risk_band"] == "HIGH" and txn.amount >= 100_000:
+            signals.append(Signal(
+                "customer_high_risk_profile", 15,
+                "High-risk customer profile: " + "; ".join(customer["reasons"])))
+        elif profile.kyc_level == "pending" and txn.amount >= 50_000:
+            signals.append(Signal(
+                "customer_kyc_pending", 12,
+                "KYC pending customer sending Rs.50,000+"))
         signals += self._bot_signals(txn.api_requests_per_minute, txn.headless_browser)
 
         result = self._result(signals)
+        result["channel_profile"] = channel
+        result["cooling"] = cooling
+        result["customer_risk"] = customer
+        result["tenant_id"] = txn.tenant_id
         result["anomaly"] = anomaly
         if auto_hold and result["decision"] in ("ALLOW", "STEP_UP"):
             result["decision"] = "HOLD"
@@ -345,6 +429,30 @@ class RiskEngine:
         self.graph.record(txn.from_account, txn.to_account, txn.amount, txn.ts,
                           device=txn.device_id or txn.maker_device, ip=txn.ip)
         return result
+
+    def _sim_device_signals(self, sim_hours, device_hours,
+                            sim_swap_suspected: bool,
+                            new_device: bool = False) -> list[Signal]:
+        out = []
+        if sim_swap_suspected:
+            out.append(Signal("sim_swap_suspected", 35,
+                              "Telecom/edge detector flagged possible SIM swap — "
+                              "OTP channel may be compromised"))
+        elif sim_hours is not None and sim_hours <= 24:
+            out.append(Signal("sim_swap_recent", 25,
+                              f"SIM changed {sim_hours:.0f} hours ago (SIM-swap window)"))
+        elif sim_hours is not None and sim_hours <= 72:
+            out.append(Signal("sim_changed_recently", 12,
+                              f"SIM changed {sim_hours:.0f} hours ago"))
+        if device_hours is not None and device_hours <= 24:
+            out.append(Signal("device_change_recent", 15,
+                              f"Device changed {device_hours:.0f} hours ago"))
+        if new_device and (sim_swap_suspected or
+                           (sim_hours is not None and sim_hours <= 72)):
+            out.append(Signal("sim_and_device_change", 20,
+                              "New device + recent SIM change together "
+                              "(classic account-takeover pattern)"))
+        return out
 
     def _bot_signals(self, rpm: int, headless: bool) -> list[Signal]:
         out = []

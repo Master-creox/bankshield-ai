@@ -61,42 +61,58 @@ class Store:
                          ("escalations", "INTEGER DEFAULT 0")]:
             if col not in cols:
                 self.db.execute(f"ALTER TABLE alerts ADD COLUMN {col} {ddl}")
+        # v0.5 multi-tenant isolation columns (migration-safe)
+        for table in ("decisions", "alerts", "cases"):
+            cols = {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}
+            if "tenant_id" not in cols:
+                self.db.execute(
+                    f"ALTER TABLE {table} ADD COLUMN tenant_id TEXT DEFAULT 'default-bank'")
         self.db.commit()
 
     def _now(self) -> str:
         return datetime.now(timezone.utc).isoformat()
 
     def save_decision(self, txn_id: str, account_id: str, amount: float,
-                      score: int, decision: str, signals: list) -> None:
+                      score: int, decision: str, signals: list,
+                      tenant_id: str = "default-bank") -> None:
         with self._lock:
             self.db.execute(
-                "INSERT INTO decisions(transaction_id,account_id,amount,score,decision,signals_json,ts)"
-                " VALUES(?,?,?,?,?,?,?)",
-                (txn_id, account_id, amount, score, decision, json.dumps(signals), self._now()))
+                "INSERT INTO decisions(transaction_id,account_id,amount,score,decision,signals_json,ts,tenant_id)"
+                " VALUES(?,?,?,?,?,?,?,?)",
+                (txn_id, account_id, amount, score, decision, json.dumps(signals), self._now(), tenant_id))
             if decision in ("HOLD", "BLOCK"):
                 severity = "CRITICAL" if decision == "BLOCK" else "HIGH"
                 sla = (datetime.now(timezone.utc)
                        + timedelta(minutes=15 if severity == "CRITICAL" else 60)).isoformat()
                 self.db.execute(
-                    "INSERT INTO alerts(type,severity,account_id,transaction_id,ts,priority,sla_due,updated_ts)"
-                    " VALUES(?,?,?,?,?,?,?,?)",
+                    "INSERT INTO alerts(type,severity,account_id,transaction_id,ts,priority,sla_due,updated_ts,tenant_id)"
+                    " VALUES(?,?,?,?,?,?,?,?,?)",
                     ("TRANSACTION_RISK", severity, account_id, txn_id, self._now(),
-                     "P1" if severity == "CRITICAL" else "P2", sla, self._now()))
+                     "P1" if severity == "CRITICAL" else "P2", sla, self._now(), tenant_id))
             self.db.commit()
 
-    def alerts(self, status: str | None = None) -> list[dict]:
-        q = "SELECT * FROM alerts"
-        args: tuple = ()
+    def alerts(self, status: str | None = None,
+               tenant_id: str | None = None) -> list[dict]:
+        q = "SELECT * FROM alerts WHERE 1=1"
+        args_list: list = []
         if status:
-            q += " WHERE status=?"
-            args = (status,)
+            q += " AND status=?"; args_list.append(status)
+        if tenant_id:
+            q += " AND tenant_id=?"; args_list.append(tenant_id)
+        args = tuple(args_list)
         q += " ORDER BY id DESC LIMIT 100"
         return [dict(r) for r in self.db.execute(q, args)]
 
     TERMINAL = {"RELEASED", "CONFIRMED_FRAUD", "FROZEN"}
 
-    def alert_detail(self, alert_id: int) -> dict | None:
-        row = self.db.execute("SELECT * FROM alerts WHERE id=?", (alert_id,)).fetchone()
+    def alert_detail(self, alert_id: int,
+                     tenant_id: str | None = None) -> dict | None:
+        if tenant_id:
+            row = self.db.execute(
+                "SELECT * FROM alerts WHERE id=? AND tenant_id=?",
+                (alert_id, tenant_id)).fetchone()
+        else:
+            row = self.db.execute("SELECT * FROM alerts WHERE id=?", (alert_id,)).fetchone()
         if row is None:
             return None
         alert = dict(row)
@@ -109,12 +125,18 @@ class Store:
         return alert
 
     def alert_action(self, alert_id: int, action: str, actor: str = "analyst",
-                     assignee: str | None = None, note: str | None = None) -> dict | None:
+                     assignee: str | None = None, note: str | None = None,
+                     tenant_id: str | None = None) -> dict | None:
         """Workflow: release/confirm_fraud/freeze (terminal), assign,
         escalate (priority up + SLA halved), note. Terminal alerts only
         accept notes — no silent re-opening."""
         with self._lock:
-            row = self.db.execute("SELECT * FROM alerts WHERE id=?", (alert_id,)).fetchone()
+            if tenant_id:
+                row = self.db.execute(
+                    "SELECT * FROM alerts WHERE id=? AND tenant_id=?",
+                    (alert_id, tenant_id)).fetchone()
+            else:
+                row = self.db.execute("SELECT * FROM alerts WHERE id=?", (alert_id,)).fetchone()
             if row is None:
                 return None
             status = row["status"]
@@ -147,44 +169,56 @@ class Store:
             self.db.execute("INSERT INTO audit_log(actor,action,entity,detail,ts) VALUES(?,?,?,?,?)",
                             (actor, action, f"alert:{alert_id}", status, self._now()))
             self.db.commit()
-            return self.alert_detail(alert_id)
+            return self.alert_detail(alert_id, tenant_id)
 
     def audit(self, limit: int = 50) -> list[dict]:
         return [dict(r) for r in self.db.execute(
             "SELECT * FROM audit_log ORDER BY id DESC LIMIT ?", (limit,))]
 
-    def stats(self) -> dict:
+    def stats(self, tenant_id: str | None = None) -> dict:
+        where = "WHERE tenant_id=?" if tenant_id else ""
+        args = (tenant_id,) if tenant_id else ()
         row = self.db.execute(
-            """SELECT COUNT(*) total,
+            f"""SELECT COUNT(*) total,
                       SUM(decision='ALLOW') allowed,
                       SUM(decision='STEP_UP') step_up,
                       SUM(decision='HOLD') held,
                       SUM(decision='BLOCK') blocked,
                       COALESCE(SUM(CASE WHEN decision IN ('HOLD','BLOCK') THEN amount END),0) protected
-               FROM decisions""").fetchone()
+               FROM decisions {where}""", args).fetchone()
         out = {k: (row[k] or 0) for k in row.keys()}
+        awhere = " AND tenant_id=?" if tenant_id else ""
         out["open_alerts"] = self.db.execute(
-            "SELECT COUNT(*) FROM alerts WHERE status='OPEN'").fetchone()[0]
+            f"SELECT COUNT(*) FROM alerts WHERE status='OPEN'{awhere}", args).fetchone()[0]
         out["p1_alerts"] = self.db.execute(
-            "SELECT COUNT(*) FROM alerts WHERE status='OPEN' AND priority='P1'").fetchone()[0]
+            f"SELECT COUNT(*) FROM alerts WHERE status='OPEN' AND priority='P1'{awhere}", args).fetchone()[0]
+        out["tenant_id"] = tenant_id or "all"
         return out
 
-    def series(self) -> dict:
+    def series(self, tenant_id: str | None = None) -> dict:
         """Chart data: score histogram, decision mix, top signals."""
+        where = "WHERE tenant_id=?" if tenant_id else ""
+        args = (tenant_id,) if tenant_id else ()
         hist = [0] * 10
-        for (score,) in self.db.execute("SELECT score FROM decisions"):
+        for (score,) in self.db.execute(f"SELECT score FROM decisions {where}", args):
             hist[min(9, (score or 0) // 10)] += 1
         signal_counts: dict[str, int] = {}
-        for (raw,) in self.db.execute("SELECT signals_json FROM decisions"):
+        for (raw,) in self.db.execute(f"SELECT signals_json FROM decisions {where}", args):
             for sig in json.loads(raw or "[]"):
                 signal_counts[sig["rule"]] = signal_counts.get(sig["rule"], 0) + 1
         top = sorted(signal_counts.items(), key=lambda kv: -kv[1])[:8]
         return {"score_histogram": hist,
                 "top_signals": [{"rule": r, "count": c} for r, c in top]}
 
-    def recent_decisions(self, limit: int = 20) -> list[dict]:
-        rows = self.db.execute(
-            "SELECT * FROM decisions ORDER BY id DESC LIMIT ?", (limit,))
+    def recent_decisions(self, limit: int = 20,
+                         tenant_id: str | None = None) -> list[dict]:
+        if tenant_id:
+            rows = self.db.execute(
+                "SELECT * FROM decisions WHERE tenant_id=? ORDER BY id DESC LIMIT ?",
+                (tenant_id, limit))
+        else:
+            rows = self.db.execute(
+                "SELECT * FROM decisions ORDER BY id DESC LIMIT ?", (limit,))
         out = []
         for r in rows:
             d = dict(r)
@@ -214,20 +248,21 @@ class Store:
                     priority: str = "P2", assignee: str | None = None,
                     summary: str | None = None,
                     alert_ids: list[int] | None = None,
-                    actor: str = "analyst") -> dict:
+                    actor: str = "analyst",
+                    tenant_id: str = "default-bank") -> dict:
         with self._lock:
             cur = self.db.execute(
-                "INSERT INTO cases(title,priority,assignee,account_id,summary,created_ts,updated_ts)"
-                " VALUES(?,?,?,?,?,?,?)",
+                "INSERT INTO cases(title,priority,assignee,account_id,summary,created_ts,updated_ts,tenant_id)"
+                " VALUES(?,?,?,?,?,?,?,?)",
                 (title, priority, assignee, account_id, summary,
-                 self._now(), self._now()))
+                 self._now(), self._now(), tenant_id))
             case_id = cur.lastrowid
             linked = self._link_alerts(case_id, alert_ids or [])
             self.db.execute(
                 "INSERT INTO audit_log(actor,action,entity,detail,ts) VALUES(?,?,?,?,?)",
                 (actor, "case_create", f"case:{case_id}", title, self._now()))
             self.db.commit()
-            case = self.case_detail(case_id)
+            case = self.case_detail(case_id, tenant_id)
             case["linked_alerts"] = linked
             return case
 
@@ -261,19 +296,28 @@ class Store:
             self.db.commit()
             return self.case_detail(case_id)
 
-    def cases(self, status: str | None = None) -> list[dict]:
+    def cases(self, status: str | None = None,
+              tenant_id: str | None = None) -> list[dict]:
         q = ("SELECT c.*, COUNT(ca.alert_id) AS alert_count FROM cases c "
-             "LEFT JOIN case_alerts ca ON ca.case_id=c.id")
-        args: tuple = ()
+             "LEFT JOIN case_alerts ca ON ca.case_id=c.id WHERE 1=1")
+        args_list: list = []
         if status:
-            q += " WHERE c.status=?"
-            args = (status,)
+            q += " AND c.status=?"; args_list.append(status)
+        if tenant_id:
+            q += " AND c.tenant_id=?"; args_list.append(tenant_id)
+        args = tuple(args_list)
         q += " GROUP BY c.id ORDER BY c.id DESC LIMIT 100"
         return [dict(r) for r in self.db.execute(q, args)]
 
-    def case_detail(self, case_id: int) -> dict | None:
-        row = self.db.execute("SELECT * FROM cases WHERE id=?",
-                              (case_id,)).fetchone()
+    def case_detail(self, case_id: int,
+                    tenant_id: str | None = None) -> dict | None:
+        if tenant_id:
+            row = self.db.execute(
+                "SELECT * FROM cases WHERE id=? AND tenant_id=?",
+                (case_id, tenant_id)).fetchone()
+        else:
+            row = self.db.execute("SELECT * FROM cases WHERE id=?",
+                                  (case_id,)).fetchone()
         if row is None:
             return None
         case = dict(row)
@@ -412,3 +456,10 @@ class Store:
                  f"{cur.rowcount} rules reset", self._now()))
             self.db.commit()
             return cur.rowcount
+
+
+    def tenants(self) -> list[dict]:
+        rows = self.db.execute(
+            "SELECT tenant_id, COUNT(*) decisions FROM decisions "
+            "GROUP BY tenant_id ORDER BY tenant_id")
+        return [dict(r) for r in rows]

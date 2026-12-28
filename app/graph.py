@@ -114,6 +114,35 @@ class MuleGraph:
                 })
         return sorted(out, key=lambda s: -s["risk_score"])
 
+    def export(self) -> dict:
+        """JSON graph export (v0.5): nodes + aggregated edges for
+        dashboard visualization / external graph tools."""
+        suspect_accounts = {s["account"]: s for s in self.suspects()}
+        accounts = sorted(set(self.in_senders) | set(self.out_payees))
+        nodes = [{
+            "id": acc,
+            "received_inr": round(self.in_total.get(acc, 0)),
+            "sent_inr": round(self.out_total.get(acc, 0)),
+            "distinct_senders": self.fan_in(acc),
+            "distinct_payees": self.fan_out(acc),
+            "suspect": acc in suspect_accounts,
+            "risk_score": suspect_accounts.get(acc, {}).get("risk_score", 0),
+        } for acc in accounts]
+        aggregated: dict[tuple, dict] = {}
+        for e in self.edges:
+            key = (e["src"], e["dst"])
+            edge = aggregated.setdefault(key, {
+                "source": e["src"], "target": e["dst"],
+                "transactions": 0, "total_inr": 0.0})
+            edge["transactions"] += 1
+            edge["total_inr"] += e["amount"]
+        edges = [{**e, "total_inr": round(e["total_inr"])}
+                 for e in aggregated.values()]
+        return {"nodes": nodes, "edges": edges,
+                "suspects": list(suspect_accounts.values()),
+                "summary": self.summary(),
+                "data": "synthetic only"}
+
     def summary(self) -> dict:
         return {"edges": len(self.edges),
                 "accounts": len(set(self.in_senders) | set(self.out_payees)),
