@@ -1,4 +1,4 @@
-"""Black-gold SOC dashboard v0.5 (Phase 3) (server-rendered, no external assets).
+"""Black-gold SOC dashboard v0.6 (Phase 3 Upgrade) (server-rendered, no external assets).
 
 Charts from /api/v1/stats/series — no CDN, no tracking. Phase 2: SSE live
 feed, analyst alert actions wired to the API, incident export, webhook status.
@@ -7,7 +7,7 @@ feed, analyst alert actions wired to the API, incident export, webhook status.
 DASHBOARD_HTML = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BankShield AI — SOC Dashboard v0.5</title>
+<title>BankShield AI — SOC Dashboard v0.6</title>
 <style>
   body{background:#0a0a0c;color:#f5eeda;font-family:system-ui,Segoe UI,Roboto,sans-serif;margin:0;padding:24px}
   h1{color:#e8b93e;margin:0 0 4px} .sub{color:#b8ab8a;margin-bottom:20px}
@@ -33,7 +33,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
   #feed div{padding:6px 0;border-bottom:1px solid #ffffff14}
   .live{color:#7dd87d;font-weight:700}
 </style></head><body>
-<h1>🛡️ BankShield AI <span style="font-size:16px;color:#b8ab8a">v0.5 · Phase 3</span></h1>
+<h1>🛡️ BankShield AI <span style="font-size:16px;color:#b8ab8a">v0.6 · Phase 3 Upgrade</span></h1>
 <div class="sub">Real-time bank fraud firewall — defensive prototype · synthetic data only · paisa jaane se pehle transaction roko</div>
 <div class="cards" id="cards"></div>
 <div class="grid">
@@ -58,6 +58,9 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 <div class="grid">
   <div class="panel"><h3>Mule network graph (tenant-scoped)</h3><div id="graphviz" class="note">Loading graph…</div></div>
   <div class="panel"><h3>Payment channel risk profiles</h3><div id="channels" class="note">Loading channels…</div></div>
+  <div class="panel"><h3>🛡️ Enterprise security layers (v0.6)</h3><div id="security" class="note">Loading security status…</div>
+  <button class="small ghost" onclick="verifyChain()">Verify audit chain</button>
+  <button class="small ghost" onclick="exportBackup()">⬇ Backup export</button></div>
 </div>
 <h3 style="color:#e8b93e">Analyst alert queue</h3>
 <table><thead><tr><th>ID</th><th>Priority</th><th>Severity</th><th>Account</th><th>Status</th><th>Assignee</th><th>Actions</th></tr></thead>
@@ -67,7 +70,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 <table><thead><tr><th>Transaction</th><th>Account</th><th>Amount (₹)</th><th>Score</th><th>Decision</th><th>Top signal</th></tr></thead>
 <tbody id="rows"></tbody></table>
 <div class="note">Prototype only: all data is synthetic, no real bank system is connected.
-Multi-tenant isolation via X-Tenant-Id · channels UPI/IMPS/NEFT/RTGS/card · SIM-swap + beneficiary cooling enforcement · Decisions: 0–39 Allow · 40–64 Step-up · 65–84 Hold · 85–100 Block.
+WAF + security headers · field encryption vault · MFA + device binding · audit hash chain · backup/restore · Multi-tenant isolation · channels UPI/IMPS/NEFT/RTGS/card · SIM-swap + beneficiary cooling · Decisions: 0–39 Allow · 40–64 Step-up · 65–84 Hold · 85–100 Block.
 ML anomaly is an assist signal (capped), never the sole blocker. RBAC: viewer reads, analyst acts, admin runs demo/scenarios. Customer notifications are preview-only.</div>
 <script>
 function headers(){const k=document.getElementById('apikey').value;
@@ -161,7 +164,7 @@ function connectFeed(){
   const feed=document.getElementById('feed');
   src.onopen=()=>{document.getElementById('livestate').textContent='● live (SSE)';};
   src.onerror=()=>{document.getElementById('livestate').textContent='● reconnecting…';};
-  ['transaction_scored','login_scored','alert_action','demo_run','webhook_test','case_created','case_action','case_alert_linked','threat_intel_imported','feedback_reset'].forEach(t=>{
+  ['transaction_scored','login_scored','alert_action','demo_run','webhook_test','case_created','case_action','case_alert_linked','threat_intel_imported','feedback_reset','waf_block','mfa_challenge','mfa_verified','vault_store','backup_imported'].forEach(t=>{
     src.addEventListener(t,ev=>{
       const e=JSON.parse(ev.data);
       const div=document.createElement('div');
@@ -206,7 +209,29 @@ async function refreshPhase3(){
       `${c.label}: limit ₹${Number(c.max_amount).toLocaleString('en-IN')} · cooling ${c.cooling_minutes}m / cap ₹${Number(c.cooling_cap).toLocaleString('en-IN')}`).join('<br>');
   }catch(e){document.getElementById('graphviz').textContent='Graph unavailable.';}
 }
-refresh=async function(){ await _refresh(); refreshAlerts(); refreshWebhook(); refreshPhase2(); refreshPhase3(); };
+async function refreshSecurity(){
+  try{
+    const sec=await (await fetch('/api/v1/security/status',{headers:headers()})).json();
+    document.getElementById('security').innerHTML=
+      `WAF: ${sec.waf_enabled?'ON':'OFF'} (${sec.waf_mode}) · blocked ${sec.waf_events.blocked}/${sec.waf_events.total} events<br>`+
+      `Field encryption: ${sec.field_encryption.mode} · ${sec.field_encryption.key_source}<br>`+
+      `MFA: OTP ${sec.mfa.otp_ttl_seconds}s expiry · max ${sec.mfa.otp_max_attempts} attempts · device binding<br>`+
+      `Audit hash chain: ${sec.audit_chain.verified?'✅ verified':'❌ BROKEN'} (${sec.audit_chain.checked} entries)<br>`+
+      `Headers: ${sec.security_headers.join(' · ')}`;
+  }catch(e){document.getElementById('security').textContent='Enter API key (viewer+) to load security status.';}
+}
+async function verifyChain(){
+  const r=await fetch('/api/v1/security/audit-chain/verify',{headers:headers()});
+  const el=document.getElementById('demo'); el.style.display='block';
+  el.textContent=JSON.stringify(await r.json(),null,2);
+}
+async function exportBackup(){
+  const r=await fetch('/api/v1/security/backup/export',{headers:headers()});
+  const blob=new Blob([await r.text()],{type:'application/json'});
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
+  a.download='bankshield-backup.json'; a.click();
+}
+refresh=async function(){ await _refresh(); refreshAlerts(); refreshWebhook(); refreshPhase2(); refreshPhase3(); refreshSecurity(); };
 refresh(); setInterval(refresh, 10000); connectFeed();
 </script></body></html>
 """

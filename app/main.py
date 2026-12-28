@@ -1,4 +1,4 @@
-"""BankShield AI — FastAPI core (v0.5, Phase 3).
+"""BankShield AI — FastAPI core (v0.6, Phase 3 Upgrade).
 
 Defensive prototype. Synthetic data only. No real bank system is
 connected, scanned or touched.
@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import asyncio
 import os
+import uuid
+from datetime import timedelta
 import secrets as _secrets
 from datetime import datetime, timezone
 
@@ -32,8 +34,12 @@ from .pdf_report import markdown_to_pdf
 from .tenancy import DEFAULT_TENANT, normalize_tenant, tenant_key
 from .velocity import make_velocity_counters
 from .webhooks import WebhookNotifier
+from .crypto import FieldCipher, mask
+from .mfa import (OTP_MAX_ATTEMPTS, OTP_TTL_SECONDS, MfaService,
+                  mfa_demo_mode)
+from .waf import waf_enabled, waf_middleware, waf_mode
 
-app = FastAPI(title="BankShield AI", version="0.5.0",
+app = FastAPI(title="BankShield AI", version="0.6.0",
               description="Real-time bank fraud firewall prototype — synthetic data only.")
 app.state.rate_limiter = TokenBucketLimiter(
     int(os.environ.get("BANKSHIELD_RATE_LIMIT_PER_MIN", "300")))
@@ -60,6 +66,20 @@ def _publish(event_type: str, payload: dict, webhook: bool = False) -> dict:
         result = webhooks.send(event_type, payload)
         store.record_webhook(event_type, result)
     return event
+
+
+cipher = FieldCipher()
+mfa = MfaService()
+app.state.cipher = cipher
+app.state.mfa = mfa
+
+
+def _on_waf_block(event: dict) -> None:
+    store.record_waf_event(event)
+    _publish("waf_block", event, webhook=event.get("action") == "blocked")
+
+
+waf_middleware(app, on_block=_on_waf_block)
 
 # Synthetic account registry, scoped per tenant (v0.5 isolation):
 # same account_id in two banks = two separate profiles/engines/graphs.
@@ -156,6 +176,7 @@ class TransactionEvent(BaseModel):
     sim_changed_hours_ago: float | None = None
     device_changed_hours_ago: float | None = None
     sim_swap_suspected: bool = False
+    sensitive_reference: str | None = None  # stored encrypted only (v0.6)
 
 
 class BeneficiaryCheck(BaseModel):
@@ -189,10 +210,23 @@ def dashboard() -> str:
     return DASHBOARD_HTML
 
 
+def security_status() -> dict:
+    return {"waf_enabled": waf_enabled(), "waf_mode": waf_mode(),
+            "waf_events": store.waf_summary(),
+            "security_headers": ["CSP", "X-Content-Type-Options",
+                                 "X-Frame-Options", "Referrer-Policy",
+                                 "Permissions-Policy", "HSTS on HTTPS"],
+            "field_encryption": cipher.status(),
+            "mfa": mfa.status(),
+            "audit_chain": store.verify_audit_chain(),
+            "rbac_enabled": rbac_enabled(),
+            "rate_limit_per_min": app.state.rate_limiter.limit}
+
+
 @app.get("/api/v1/health")
 def health() -> dict:
-    return {"status": "ok", "service": "bankshield-ai", "version": "0.5.0",
-            "phase": "3",
+    return {"status": "ok", "service": "bankshield-ai", "version": "0.6.0",
+            "phase": "3-upgrade",
             "multi_tenant": True, "default_tenant": DEFAULT_TENANT,
             "channels": sorted(CHANNEL_PROFILES),
             "data": "synthetic only", "prototype": True,
@@ -206,7 +240,8 @@ def health() -> dict:
             "threat_intel": threat_intel.summary(),
             "database": {k: v for k, v in database_config().items()
                          if k != "url"},
-            "feedback_adjusted_rules": len(engine.weight_adjustments)}
+            "feedback_adjusted_rules": len(engine.weight_adjustments),
+            "security": security_status()}
 
 
 @app.post("/api/v1/events/login")
@@ -239,9 +274,22 @@ def score_login(event: LoginEvent,
 
 @app.post("/api/v1/transactions/score")
 def score_transaction(event: TransactionEvent,
-                      x_tenant_id: str | None = Header(default=None)) -> dict:
+                      x_tenant_id: str | None = Header(default=None),
+                      x_session_token: str | None = Header(default=None)) -> dict:
     tenant = tenant_of(x_tenant_id, event.tenant_id)
+    session_info = None
+    if x_session_token:  # session protection: validate when presented
+        try:
+            payload = mfa.verify_session(x_session_token)
+        except ValueError as exc:
+            raise HTTPException(401, str(exc))
+        if store.session_revoked(payload["jti"]):
+            raise HTTPException(401, "session revoked")
+        if payload["sub"] != event.from_account or payload["tenant_id"] != tenant:
+            raise HTTPException(403, "session does not match account/tenant")
+        session_info = {"verified": True, "device_id": payload["device_id"]}
     data = event.model_dump()
+    data.pop("sensitive_reference", None)  # encrypted separately, not scored
     data["tenant_id"] = tenant
     data["channel"] = normalize_channel(event.channel)
     txn = TxnEvent(ts=datetime.now(timezone.utc),
@@ -249,9 +297,11 @@ def score_transaction(event: TransactionEvent,
                    **data)
     result = engine_for(tenant).score_transaction(
         txn, profile_for(event.from_account, tenant))
+    encrypted_ref = (cipher.encrypt(event.sensitive_reference)
+                      if event.sensitive_reference else None)
     store.save_decision(event.transaction_id, event.from_account, event.amount,
                         result["score"], result["decision"], result["signals"],
-                        tenant_id=tenant)
+                        tenant_id=tenant, encrypted_reference=encrypted_ref)
     if result["decision"] == "ALLOW":
         profile_for(event.from_account, tenant).learn(
             event.amount, txn.ts.hour, event.device_id, event.to_account)
@@ -271,7 +321,10 @@ def score_transaction(event: TransactionEvent,
     notification = render_notification(result["decision"], event.amount,
                                        event.transaction_id)
     return {"tenant_id": tenant, "transaction_id": event.transaction_id, **result,
-            "velocity": counters,
+            "velocity": counters, "session": session_info,
+            "sensitive_reference": (
+                {"stored": "encrypted", "masked": mask(event.sensitive_reference)}
+                if event.sensitive_reference else None),
             "customer_notification_preview": notification}
 
 
@@ -505,7 +558,7 @@ def webhook_status() -> dict:
 @app.post("/api/v1/webhooks/test", dependencies=[Depends(require_role("admin"))])
 def webhook_test() -> dict:
     result = webhooks.send("webhook_test",
-                           {"service": "bankshield-ai", "version": "0.5.0",
+                           {"service": "bankshield-ai", "version": "0.6.0",
                             "data": "synthetic only"})
     store.record_webhook("webhook_test", result)
     _publish("webhook_test", result)
@@ -519,6 +572,7 @@ def incident_json() -> dict:
     report["cases"] = store.cases()
     report["threat_intel"] = threat_intel.summary()
     report["feedback_weights"] = store.feedback_weights()
+    report["security"] = security_status()
     return report
 
 
@@ -717,3 +771,204 @@ def feedback_reset() -> dict:
         tenant_engine.weight_adjustments = {}
     _publish("feedback_reset", {"rules_reset": removed})
     return {"rules_reset": removed}
+
+
+# --- v0.6 Phase 3 Upgrade: enterprise security layers ---
+class VaultStore(BaseModel):
+    tenant_id: str | None = None
+    label: str
+    value: str  # synthetic sensitive value; stored encrypted only
+    actor: str = "analyst"
+
+
+class MfaChallenge(BaseModel):
+    tenant_id: str | None = None
+    account_id: str
+    device_id: str
+
+
+class MfaVerify(BaseModel):
+    challenge_id: str
+    otp: str
+
+
+class SessionVerify(BaseModel):
+    token: str
+
+
+class BackupImport(BaseModel):
+    backup: dict
+    actor: str = "admin"
+
+
+@app.get("/api/v1/security/status", dependencies=[Depends(require_role("viewer"))])
+def security_status_endpoint() -> dict:
+    return security_status()
+
+
+@app.get("/api/v1/security/waf/events",
+         dependencies=[Depends(require_role("analyst"))])
+def waf_events(limit: int = 50) -> dict:
+    return {"summary": store.waf_summary(),
+            "events": store.waf_events(min(limit, 200))}
+
+
+@app.get("/api/v1/security/audit-chain/verify",
+         dependencies=[Depends(require_role("analyst"))])
+def audit_chain_verify() -> dict:
+    return store.verify_audit_chain()
+
+
+@app.post("/api/v1/security/vault", dependencies=[Depends(require_role("analyst"))])
+def vault_store(body: VaultStore,
+                x_tenant_id: str | None = Header(default=None)) -> dict:
+    tenant = tenant_of(x_tenant_id, body.tenant_id)
+    stored = store.vault_store(tenant, body.label, cipher.encrypt(body.value),
+                               mask(body.value), body.actor)
+    _publish("vault_store", {"id": stored["id"], "label": body.label})
+    return {**stored, "stored": "encrypted", "encryption": cipher.status()}
+
+
+@app.get("/api/v1/security/vault", dependencies=[Depends(require_role("viewer"))])
+def vault_list(x_tenant_id: str | None = Header(default=None)) -> list:
+    return store.vault_list(tenant_of(x_tenant_id) if x_tenant_id else None)
+
+
+@app.get("/api/v1/security/vault/{vault_id}/reveal",
+         dependencies=[Depends(require_role("admin"))])
+def vault_reveal(vault_id: int) -> dict:
+    row = store.vault_ciphertext(vault_id)
+    if row is None:
+        raise HTTPException(404, "vault entry not found")
+    try:
+        value = cipher.decrypt(row["ciphertext"])
+    except ValueError as exc:
+        raise HTTPException(409, str(exc))
+    store.audit_entry("admin", "vault_reveal", f"vault:{vault_id}",
+                      "synthetic value revealed to admin role")
+    return {"id": vault_id, "label": row["label"], "value": value,
+            "note": "synthetic demo value; reveal is audited"}
+
+
+@app.post("/api/v1/mfa/challenge")
+def mfa_challenge(body: MfaChallenge,
+                  x_tenant_id: str | None = Header(default=None)) -> dict:
+    tenant = tenant_of(x_tenant_id, body.tenant_id)
+    otp, salt, otp_hash = mfa.new_otp()
+    challenge_id = uuid.uuid4().hex
+    expires = datetime.now(timezone.utc) + timedelta(seconds=OTP_TTL_SECONDS)
+    store.mfa_create(challenge_id, tenant, body.account_id, body.device_id,
+                     salt, otp_hash, expires.isoformat())
+    _publish("mfa_challenge", {"account_id": body.account_id,
+                               "device_id": body.device_id})
+    out = {"challenge_id": challenge_id, "account_id": body.account_id,
+           "device_id": body.device_id, "tenant_id": tenant,
+           "expires_in_seconds": OTP_TTL_SECONDS,
+           "delivery": "simulated — no SMS/email sent",
+           "device_already_bound": any(
+               b["device_id"] == body.device_id and b["status"] == "BOUND"
+               for b in store.device_bindings(tenant, body.account_id))}
+    if mfa_demo_mode():
+        out["demo_otp"] = otp
+        out["demo_warning"] = ("BANKSHIELD_MFA_DEMO_MODE=true — OTP shown "
+                               "for simulation only, never in production")
+    return out
+
+
+@app.post("/api/v1/mfa/verify")
+def mfa_verify(body: MfaVerify) -> dict:
+    challenge = store.mfa_get(body.challenge_id)
+    if challenge is None:
+        raise HTTPException(404, "challenge not found")
+    if challenge["status"] != "PENDING":
+        raise HTTPException(409, f"challenge already {challenge['status']}")
+    if challenge["expires_ts"] < datetime.now(timezone.utc).isoformat():
+        store.mfa_update(body.challenge_id, "EXPIRED")
+        raise HTTPException(410, "OTP expired — request a new challenge")
+    attempts = challenge["attempts"] + 1
+    if not mfa.check_otp(body.otp, challenge["otp_salt"],
+                         challenge["otp_hash"]):
+        status = "LOCKED" if attempts >= OTP_MAX_ATTEMPTS else "PENDING"
+        store.mfa_update(body.challenge_id, status, attempts)
+        store.audit_entry(challenge["account_id"], "mfa_verify_failed",
+                          f"account:{challenge['account_id']}",
+                          f"attempt {attempts}/{OTP_MAX_ATTEMPTS}")
+        raise HTTPException(401, f"invalid OTP (attempt {attempts}/"
+                                 f"{OTP_MAX_ATTEMPTS})")
+    store.mfa_update(body.challenge_id, "VERIFIED", attempts)
+    store.bind_device(challenge["tenant_id"], challenge["account_id"],
+                      challenge["device_id"])
+    session = mfa.issue_session(challenge["account_id"],
+                                challenge["device_id"],
+                                challenge["tenant_id"])
+    _publish("mfa_verified", {"account_id": challenge["account_id"],
+                              "device_id": challenge["device_id"]})
+    return {"verified": True, "account_id": challenge["account_id"],
+            "device_id": challenge["device_id"], "device_bound": True,
+            "session": session}
+
+
+@app.get("/api/v1/mfa/devices", dependencies=[Depends(require_role("viewer"))])
+def mfa_devices(account_id: str | None = None,
+                x_tenant_id: str | None = Header(default=None)) -> list:
+    return store.device_bindings(
+        tenant_of(x_tenant_id) if x_tenant_id else None, account_id)
+
+
+@app.post("/api/v1/mfa/devices/revoke",
+          dependencies=[Depends(require_role("admin"))])
+def mfa_device_revoke(body: MfaChallenge,
+                      x_tenant_id: str | None = Header(default=None)) -> dict:
+    tenant = tenant_of(x_tenant_id, body.tenant_id)
+    revoked = store.revoke_device(tenant, body.account_id, body.device_id)
+    if not revoked:
+        raise HTTPException(404, "device binding not found")
+    return {"revoked": True, "account_id": body.account_id,
+            "device_id": body.device_id, "tenant_id": tenant}
+
+
+@app.post("/api/v1/sessions/verify")
+def session_verify(body: SessionVerify) -> dict:
+    try:
+        payload = mfa.verify_session(body.token)
+    except ValueError as exc:
+        raise HTTPException(401, str(exc))
+    if store.session_revoked(payload["jti"]):
+        raise HTTPException(401, "session revoked")
+    return {"valid": True, "account_id": payload["sub"],
+            "device_id": payload["device_id"],
+            "tenant_id": payload["tenant_id"], "exp": payload["exp"]}
+
+
+@app.post("/api/v1/sessions/revoke",
+          dependencies=[Depends(require_role("admin"))])
+def session_revoke(body: SessionVerify) -> dict:
+    try:
+        payload = mfa.verify_session(body.token)
+    except ValueError as exc:
+        raise HTTPException(401, str(exc))
+    store.revoke_session(payload["jti"])
+    return {"revoked": True, "account_id": payload["sub"]}
+
+
+@app.get("/api/v1/security/backup/export",
+         dependencies=[Depends(require_role("admin"))])
+def backup_export() -> dict:
+    backup = store.export_backup()
+    store.audit_entry("admin", "backup_exported", "backup",
+                      f"checksum {backup['checksum_sha256'][:12]}…")
+    return backup
+
+
+@app.post("/api/v1/security/backup/import",
+          dependencies=[Depends(require_role("admin"))])
+def backup_import(body: BackupImport) -> dict:
+    try:
+        result = store.import_backup(body.backup, body.actor)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    threat_intel.load(store.threat_intel_entries())
+    for tenant_engine in ENGINES.values():
+        tenant_engine.weight_adjustments = store.signal_adjustments()
+    _publish("backup_imported", {"total_rows": result["total_rows"]})
+    return result

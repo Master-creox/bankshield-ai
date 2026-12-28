@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.6.0 — 2026-12-29 (Phase 3 Upgrade)
+- WAF middleware: SQLi/XSS/path-traversal/command-injection/SSRF pattern
+  blocking (block/log modes) with audit + live-feed events
+- Security headers: CSP, nosniff, frame-deny, referrer/permissions
+  policy, HSTS on HTTPS, API no-store, request IDs
+- Field-level encryption vault: Fernet when cryptography installed,
+  else stdlib HMAC authenticated encryption; env key, masked listing,
+  audited admin reveal; transaction sensitive_reference stored encrypted
+- MFA simulation: hashed OTP, 5-min expiry, 3 attempts + lockout,
+  device binding/revoke, signed expiring revocable session tokens,
+  session check on transactions
+- Audit hash chain: tamper/delete detection + verify endpoint
+- Backup/restore: SHA-256 checksummed export/import, tamper refused
+- Dashboard enterprise security panel, pentest checklist docs
+- 84 tests
+
 ## v0.5.0 — 2026-12-29 (Phase 3)
 - Multi-tenant bank isolation via X-Tenant-Id (decisions/alerts/cases/
   profiles/velocity/graph tenant-scoped, cross-tenant = not found)

@@ -1,6 +1,7 @@
 """SQLite persistence for decisions, alerts and audit (stdlib only)."""
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import threading
@@ -48,6 +49,25 @@ class Store:
                 alert_id INTEGER, action TEXT, rule TEXT,
                 old_adjustment INTEGER, new_adjustment INTEGER,
                 actor TEXT, ts TEXT);
+            CREATE TABLE IF NOT EXISTS waf_events(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                category TEXT, rule TEXT, where_seen TEXT, path TEXT,
+                method TEXT, client_ip TEXT, mode TEXT, action TEXT, ts TEXT);
+            CREATE TABLE IF NOT EXISTS encrypted_vault(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                tenant_id TEXT, label TEXT, ciphertext TEXT,
+                masked TEXT, created_ts TEXT);
+            CREATE TABLE IF NOT EXISTS mfa_challenges(
+                id TEXT PRIMARY KEY,
+                tenant_id TEXT, account_id TEXT, device_id TEXT,
+                otp_salt TEXT, otp_hash TEXT, attempts INTEGER DEFAULT 0,
+                status TEXT DEFAULT 'PENDING', expires_ts TEXT, created_ts TEXT);
+            CREATE TABLE IF NOT EXISTS device_bindings(
+                tenant_id TEXT, account_id TEXT, device_id TEXT,
+                bound_ts TEXT, status TEXT DEFAULT 'BOUND',
+                PRIMARY KEY(tenant_id, account_id, device_id));
+            CREATE TABLE IF NOT EXISTS revoked_sessions(
+                jti TEXT PRIMARY KEY, revoked_ts TEXT);
             CREATE TABLE IF NOT EXISTS webhook_deliveries(
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 event_type TEXT, delivered INTEGER, status INTEGER,
@@ -67,19 +87,78 @@ class Store:
             if "tenant_id" not in cols:
                 self.db.execute(
                     f"ALTER TABLE {table} ADD COLUMN tenant_id TEXT DEFAULT 'default-bank'")
+        # v0.6 audit hash chain + encrypted decision reference
+        cols = {r[1] for r in self.db.execute("PRAGMA table_info(audit_log)")}
+        for col in ("prev_hash", "entry_hash"):
+            if col not in cols:
+                self.db.execute(f"ALTER TABLE audit_log ADD COLUMN {col} TEXT")
+        cols = {r[1] for r in self.db.execute("PRAGMA table_info(decisions)")}
+        if "encrypted_reference" not in cols:
+            self.db.execute(
+                "ALTER TABLE decisions ADD COLUMN encrypted_reference TEXT")
         self.db.commit()
 
     def _now(self) -> str:
         return datetime.now(timezone.utc).isoformat()
 
+    GENESIS_HASH = "0" * 64
+
+    def _audit(self, actor: str, action: str, entity: str,
+               detail: str = "") -> None:
+        """Append a hash-chained audit entry. Caller holds the lock
+        (or accepts single-writer demo semantics). Tampering with any
+        earlier row breaks every later hash — see verify_audit_chain."""
+        row = self.db.execute(
+            "SELECT entry_hash FROM audit_log WHERE entry_hash IS NOT NULL "
+            "ORDER BY id DESC LIMIT 1").fetchone()
+        prev = row[0] if row else self.GENESIS_HASH
+        ts = self._now()
+        canonical = "|".join([prev, actor, action, entity, detail, ts])
+        entry = hashlib.sha256(canonical.encode()).hexdigest()
+        self.db.execute(
+            "INSERT INTO audit_log(actor,action,entity,detail,ts,prev_hash,"
+            "entry_hash) VALUES(?,?,?,?,?,?,?)",
+            (actor, action, entity, detail, ts, prev, entry))
+
+    def audit_entry(self, actor: str, action: str, entity: str,
+                    detail: str = "") -> None:
+        with self._lock:
+            self._audit(actor, action, entity, detail)
+            self.db.commit()
+
+    def verify_audit_chain(self) -> dict:
+        rows = [dict(r) for r in self.db.execute(
+            "SELECT * FROM audit_log ORDER BY id")]
+        legacy = sum(1 for r in rows if not r.get("entry_hash"))
+        prev = self.GENESIS_HASH
+        checked = 0
+        for r in rows:
+            if not r.get("entry_hash"):
+                continue  # pre-v0.6 row, honestly counted as legacy
+            canonical = "|".join([r["prev_hash"] or "", r["actor"] or "",
+                                  r["action"] or "", r["entity"] or "",
+                                  r["detail"] or "", r["ts"] or ""])
+            expected = hashlib.sha256(canonical.encode()).hexdigest()
+            if r["prev_hash"] != prev or expected != r["entry_hash"]:
+                return {"verified": False, "entries": len(rows),
+                        "checked": checked, "legacy_unhashed": legacy,
+                        "broken_at_id": r["id"],
+                        "note": "hash mismatch — audit row was modified "
+                                "or deleted after writing"}
+            prev = r["entry_hash"]
+            checked += 1
+        return {"verified": True, "entries": len(rows), "checked": checked,
+                "legacy_unhashed": legacy, "head_hash": prev}
+
     def save_decision(self, txn_id: str, account_id: str, amount: float,
                       score: int, decision: str, signals: list,
-                      tenant_id: str = "default-bank") -> None:
+                      tenant_id: str = "default-bank",
+                      encrypted_reference: str | None = None) -> None:
         with self._lock:
             self.db.execute(
-                "INSERT INTO decisions(transaction_id,account_id,amount,score,decision,signals_json,ts,tenant_id)"
-                " VALUES(?,?,?,?,?,?,?,?)",
-                (txn_id, account_id, amount, score, decision, json.dumps(signals), self._now(), tenant_id))
+                "INSERT INTO decisions(transaction_id,account_id,amount,score,decision,signals_json,ts,tenant_id,encrypted_reference)"
+                " VALUES(?,?,?,?,?,?,?,?,?)",
+                (txn_id, account_id, amount, score, decision, json.dumps(signals), self._now(), tenant_id, encrypted_reference))
             if decision in ("HOLD", "BLOCK"):
                 severity = "CRITICAL" if decision == "BLOCK" else "HIGH"
                 sla = (datetime.now(timezone.utc)
@@ -166,8 +245,7 @@ class Store:
                     (alert_id, actor, note, self._now()))
             else:
                 raise ValueError(f"unknown action {action}")
-            self.db.execute("INSERT INTO audit_log(actor,action,entity,detail,ts) VALUES(?,?,?,?,?)",
-                            (actor, action, f"alert:{alert_id}", status, self._now()))
+            self._audit(actor, action, f"alert:{alert_id}", status)
             self.db.commit()
             return self.alert_detail(alert_id, tenant_id)
 
@@ -223,6 +301,7 @@ class Store:
         for r in rows:
             d = dict(r)
             d["signals"] = json.loads(d.pop("signals_json") or "[]")
+            d["reference_encrypted"] = bool(d.pop("encrypted_reference", None))
             out.append(d)
         return out
 
@@ -258,9 +337,7 @@ class Store:
                  self._now(), self._now(), tenant_id))
             case_id = cur.lastrowid
             linked = self._link_alerts(case_id, alert_ids or [])
-            self.db.execute(
-                "INSERT INTO audit_log(actor,action,entity,detail,ts) VALUES(?,?,?,?,?)",
-                (actor, "case_create", f"case:{case_id}", title, self._now()))
+            self._audit(actor, "case_create", f"case:{case_id}", title)
             self.db.commit()
             case = self.case_detail(case_id, tenant_id)
             case["linked_alerts"] = linked
@@ -289,10 +366,8 @@ class Store:
             self._link_alerts(case_id, [alert_id])
             self.db.execute(
                 "UPDATE cases SET updated_ts=? WHERE id=?", (self._now(), case_id))
-            self.db.execute(
-                "INSERT INTO audit_log(actor,action,entity,detail,ts) VALUES(?,?,?,?,?)",
-                (actor, "case_link_alert", f"case:{case_id}",
-                 f"alert:{alert_id}", self._now()))
+            self._audit(actor, "case_link_alert", f"case:{case_id}",
+                 f"alert:{alert_id}")
             self.db.commit()
             return self.case_detail(case_id)
 
@@ -359,9 +434,7 @@ class Store:
                     (summary, self._now(), case_id))
             else:
                 raise ValueError(f"unknown case action {action}")
-            self.db.execute(
-                "INSERT INTO audit_log(actor,action,entity,detail,ts) VALUES(?,?,?,?,?)",
-                (actor, f"case_{action}", f"case:{case_id}", "", self._now()))
+            self._audit(actor, f"case_{action}", f"case:{case_id}", "")
             self.db.commit()
             return self.case_detail(case_id)
 
@@ -375,10 +448,8 @@ class Store:
                     " VALUES(?,?,?)",
                     (e["network"], e.get("source", "local-file"), self._now()))
                 added += cur.rowcount
-            self.db.execute(
-                "INSERT INTO audit_log(actor,action,entity,detail,ts) VALUES(?,?,?,?,?)",
-                (actor, "threat_intel_import", "threat_intel",
-                 f"{added} new entries", self._now()))
+            self._audit(actor, "threat_intel_import", "threat_intel",
+                 f"{added} new entries")
             self.db.commit()
             return added
 
@@ -435,10 +506,8 @@ class Store:
                     "new_adjustment,actor,ts) VALUES(?,?,?,?,?,?,?)",
                     (alert_id, action, rule, old, new, actor, self._now()))
                 changes.append({"rule": rule, "old": old, "new": new})
-            self.db.execute(
-                "INSERT INTO audit_log(actor,action,entity,detail,ts) VALUES(?,?,?,?,?)",
-                (actor, "feedback_apply", f"alert:{alert_id}",
-                 f"{action}: {len(changes)} signals adjusted", self._now()))
+            self._audit(actor, "feedback_apply", f"alert:{alert_id}",
+                        f"{action}: {len(changes)} signals adjusted")
             self.db.commit()
             return changes
 
@@ -450,10 +519,8 @@ class Store:
     def reset_feedback(self, actor: str = "admin") -> int:
         with self._lock:
             cur = self.db.execute("DELETE FROM signal_weights")
-            self.db.execute(
-                "INSERT INTO audit_log(actor,action,entity,detail,ts) VALUES(?,?,?,?,?)",
-                (actor, "feedback_reset", "signal_weights",
-                 f"{cur.rowcount} rules reset", self._now()))
+            self._audit(actor, "feedback_reset", "signal_weights",
+                 f"{cur.rowcount} rules reset")
             self.db.commit()
             return cur.rowcount
 
@@ -463,3 +530,197 @@ class Store:
             "SELECT tenant_id, COUNT(*) decisions FROM decisions "
             "GROUP BY tenant_id ORDER BY tenant_id")
         return [dict(r) for r in rows]
+
+    # --- v0.6 enterprise layers: WAF events, vault, MFA, sessions, backup ---
+    def record_waf_event(self, event: dict) -> None:
+        with self._lock:
+            self.db.execute(
+                "INSERT INTO waf_events(category,rule,where_seen,path,method,"
+                "client_ip,mode,action,ts) VALUES(?,?,?,?,?,?,?,?,?)",
+                (event.get("category"), event.get("rule"), event.get("where"),
+                 event.get("path"), event.get("method"),
+                 event.get("client_ip"), event.get("mode"),
+                 event.get("action"), self._now()))
+            self._audit("waf", f"waf_{event.get('action')}",
+                        f"{event.get('method')} {event.get('path')}",
+                        f"{event.get('category')}/{event.get('rule')} "
+                        f"at {event.get('where')} from {event.get('client_ip')}")
+            self.db.commit()
+
+    def waf_events(self, limit: int = 50) -> list[dict]:
+        return [dict(r) for r in self.db.execute(
+            "SELECT * FROM waf_events ORDER BY id DESC LIMIT ?", (limit,))]
+
+    def waf_summary(self) -> dict:
+        rows = self.db.execute(
+            "SELECT category, action, COUNT(*) n FROM waf_events "
+            "GROUP BY category, action").fetchall()
+        return {"total": sum(r["n"] for r in rows),
+                "blocked": sum(r["n"] for r in rows if r["action"] == "blocked"),
+                "by_category": {r["category"]: r["n"] for r in rows}}
+
+    def vault_store(self, tenant_id: str, label: str, ciphertext: str,
+                    masked: str, actor: str = "analyst") -> dict:
+        with self._lock:
+            cur = self.db.execute(
+                "INSERT INTO encrypted_vault(tenant_id,label,ciphertext,"
+                "masked,created_ts) VALUES(?,?,?,?,?)",
+                (tenant_id, label, ciphertext, masked, self._now()))
+            self._audit(actor, "vault_store", f"vault:{cur.lastrowid}",
+                        f"label={label} tenant={tenant_id} (value encrypted)")
+            self.db.commit()
+            return {"id": cur.lastrowid, "tenant_id": tenant_id,
+                    "label": label, "masked": masked}
+
+    def vault_list(self, tenant_id: str | None = None) -> list[dict]:
+        q = ("SELECT id,tenant_id,label,masked,created_ts "
+             "FROM encrypted_vault")
+        args: tuple = ()
+        if tenant_id:
+            q += " WHERE tenant_id=?"; args = (tenant_id,)
+        return [dict(r) for r in self.db.execute(q + " ORDER BY id DESC", args)]
+
+    def vault_ciphertext(self, vault_id: int) -> dict | None:
+        row = self.db.execute(
+            "SELECT * FROM encrypted_vault WHERE id=?", (vault_id,)).fetchone()
+        return dict(row) if row else None
+
+    def mfa_create(self, challenge_id: str, tenant_id: str, account_id: str,
+                   device_id: str, salt: str, otp_hash: str,
+                   expires_ts: str) -> None:
+        with self._lock:
+            self.db.execute(
+                "INSERT INTO mfa_challenges(id,tenant_id,account_id,device_id,"
+                "otp_salt,otp_hash,expires_ts,created_ts) VALUES(?,?,?,?,?,?,?,?)",
+                (challenge_id, tenant_id, account_id, device_id, salt,
+                 otp_hash, expires_ts, self._now()))
+            self._audit(account_id, "mfa_challenge_issued",
+                        f"account:{account_id}",
+                        f"device={device_id} tenant={tenant_id}")
+            self.db.commit()
+
+    def mfa_get(self, challenge_id: str) -> dict | None:
+        row = self.db.execute(
+            "SELECT * FROM mfa_challenges WHERE id=?",
+            (challenge_id,)).fetchone()
+        return dict(row) if row else None
+
+    def mfa_update(self, challenge_id: str, status: str,
+                   attempts: int | None = None) -> None:
+        with self._lock:
+            if attempts is None:
+                self.db.execute(
+                    "UPDATE mfa_challenges SET status=? WHERE id=?",
+                    (status, challenge_id))
+            else:
+                self.db.execute(
+                    "UPDATE mfa_challenges SET status=?, attempts=? WHERE id=?",
+                    (status, attempts, challenge_id))
+            self.db.commit()
+
+    def bind_device(self, tenant_id: str, account_id: str,
+                    device_id: str) -> None:
+        with self._lock:
+            self.db.execute(
+                "INSERT INTO device_bindings(tenant_id,account_id,device_id,"
+                "bound_ts,status) VALUES(?,?,?,?,'BOUND') "
+                "ON CONFLICT(tenant_id,account_id,device_id) DO UPDATE SET "
+                "bound_ts=excluded.bound_ts, status='BOUND'",
+                (tenant_id, account_id, device_id, self._now()))
+            self._audit(account_id, "device_bound", f"account:{account_id}",
+                        f"device={device_id} tenant={tenant_id}")
+            self.db.commit()
+
+    def device_bindings(self, tenant_id: str | None = None,
+                        account_id: str | None = None) -> list[dict]:
+        q = "SELECT * FROM device_bindings WHERE 1=1"
+        args_list: list = []
+        if tenant_id:
+            q += " AND tenant_id=?"; args_list.append(tenant_id)
+        if account_id:
+            q += " AND account_id=?"; args_list.append(account_id)
+        return [dict(r) for r in self.db.execute(
+            q + " ORDER BY bound_ts DESC", tuple(args_list))]
+
+    def revoke_device(self, tenant_id: str, account_id: str,
+                      device_id: str, actor: str = "admin") -> bool:
+        with self._lock:
+            cur = self.db.execute(
+                "UPDATE device_bindings SET status='REVOKED' WHERE tenant_id=? "
+                "AND account_id=? AND device_id=?",
+                (tenant_id, account_id, device_id))
+            if cur.rowcount:
+                self._audit(actor, "device_revoked", f"account:{account_id}",
+                            f"device={device_id} tenant={tenant_id}")
+            self.db.commit()
+            return bool(cur.rowcount)
+
+    def revoke_session(self, jti: str, actor: str = "admin") -> None:
+        with self._lock:
+            self.db.execute(
+                "INSERT OR IGNORE INTO revoked_sessions(jti,revoked_ts) "
+                "VALUES(?,?)", (jti, self._now()))
+            self._audit(actor, "session_revoked", f"session:{jti[:8]}", "")
+            self.db.commit()
+
+    def session_revoked(self, jti: str) -> bool:
+        return self.db.execute(
+            "SELECT 1 FROM revoked_sessions WHERE jti=?",
+            (jti,)).fetchone() is not None
+
+    BACKUP_TABLES = ["decisions", "alerts", "alert_notes", "cases",
+                     "case_alerts", "threat_intel_entries", "signal_weights",
+                     "feedback_log", "webhook_deliveries", "audit_log",
+                     "waf_events", "encrypted_vault", "device_bindings"]
+
+    @staticmethod
+    def _backup_checksum(payload: dict) -> str:
+        canonical = json.dumps(payload, sort_keys=True,
+                               separators=(",", ":")).encode()
+        return hashlib.sha256(canonical).hexdigest()
+
+    def export_backup(self) -> dict:
+        tables = {}
+        for table in self.BACKUP_TABLES:
+            tables[table] = [dict(r) for r in self.db.execute(
+                f"SELECT * FROM {table} ORDER BY rowid")]
+        payload = {"format": "bankshield-backup-v1",
+                   "exported_at": self._now(), "tables": tables,
+                   "note": "synthetic prototype data; vault values stay "
+                           "encrypted; MFA challenges/sessions excluded"}
+        return {**payload, "checksum_sha256": self._backup_checksum(payload)}
+
+    def import_backup(self, backup: dict, actor: str = "admin") -> dict:
+        checksum = backup.get("checksum_sha256")
+        payload = {k: backup.get(k) for k in
+                   ("format", "exported_at", "tables", "note")}
+        if backup.get("format") != "bankshield-backup-v1" or not checksum:
+            raise ValueError("not a bankshield-backup-v1 file")
+        if self._backup_checksum(payload) != checksum:
+            raise ValueError("backup checksum mismatch — file corrupted "
+                             "or tampered, import refused")
+        tables = payload["tables"] or {}
+        counts = {}
+        with self._lock:
+            try:
+                for table in self.BACKUP_TABLES:
+                    self.db.execute(f"DELETE FROM {table}")
+                for table in self.BACKUP_TABLES:
+                    rows = tables.get(table, [])
+                    for row in rows:
+                        cols = [c for c in row.keys()]
+                        self.db.execute(
+                            f"INSERT INTO {table}({','.join(cols)}) "
+                            f"VALUES({','.join('?' * len(cols))})",
+                            tuple(row[c] for c in cols))
+                    counts[table] = len(rows)
+                self._audit(actor, "backup_imported", "backup",
+                            f"restored {sum(counts.values())} rows, "
+                            f"checksum verified")
+                self.db.commit()
+            except Exception:
+                self.db.rollback()
+                raise
+        return {"restored": counts, "total_rows": sum(counts.values()),
+                "checksum_verified": True,
+                "audit_chain": self.verify_audit_chain()}

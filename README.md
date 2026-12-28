@@ -52,6 +52,12 @@ BankShield AI watches that behaviour.
 | **Customer risk profile (v0.5)** | Risk rating + KYC + account age + dormancy score with recommendation |
 | **Graph export + PDF (v0.5)** | Mule network JSON export + dashboard SVG visualization, stdlib PDF incident report |
 | **SDK + OpenAPI examples (v0.5)** | Stdlib Python client (`sdk/`), schema examples in `/docs`, `docs/openapi-examples.md` |
+| **WAF + security headers (Phase 3 Upgrade v0.6)** | SQLi/XSS/traversal/command/SSRF pattern blocking with audit, CSP/nosniff/frame-deny/HSTS headers, request IDs |
+| **Field encryption vault (v0.6)** | Sensitive synthetic fields encrypted at rest (Fernet when `cryptography` installed, else stdlib HMAC authenticated encryption), env key, masked listing, audited reveal |
+| **MFA + device binding (v0.6)** | OTP simulation (hashed, 5-min expiry, 3 attempts, lockout), device binding/revoke, signed expiring revocable session tokens |
+| **Audit hash chain (v0.6)** | Every audit entry hash-linked to the previous; tamper/delete detection via verify endpoint |
+| **Backup/restore (v0.6)** | Checksummed JSON export/import, tampered backup refused, vault stays encrypted |
+| **Pentest checklist (v0.6)** | `docs/pentest-checklist.md` — authorized own-deployment testing only, automated in tests |
 
 ## Response engine
 
@@ -93,7 +99,7 @@ python -m venv .venv
 # Dashboard: http://localhost:8000/   API docs: http://localhost:8000/docs
 ```
 
-Run tests (55 tests):
+Run tests (84 tests):
 
 ```bash
 .venv/bin/python -m pytest -q
@@ -172,6 +178,20 @@ GET  /api/v1/notifications/templates  customer templates (preview only)
 POST /api/v1/notifications/preview  render hold/block/step-up message
 GET  /api/v1/feedback/weights       learned signal adjustments (viewer)
 POST /api/v1/feedback/reset         reset feedback weights (admin)
+GET  /api/v1/security/status        WAF/encryption/MFA/audit-chain status (viewer)
+GET  /api/v1/security/waf/events    WAF block log + summary (analyst)
+GET  /api/v1/security/audit-chain/verify  audit tamper check (analyst)
+POST /api/v1/security/vault         store synthetic secret encrypted (analyst)
+GET  /api/v1/security/vault         masked vault listing (viewer)
+GET  /api/v1/security/vault/{id}/reveal  decrypt synthetic value (admin, audited)
+POST /api/v1/mfa/challenge          OTP challenge simulation (device binding)
+POST /api/v1/mfa/verify             verify OTP -> bind device + session token
+GET  /api/v1/mfa/devices            bound devices (viewer)
+POST /api/v1/mfa/devices/revoke     revoke device binding (admin)
+POST /api/v1/sessions/verify        verify signed session token
+POST /api/v1/sessions/revoke        revoke session (admin)
+GET  /api/v1/security/backup/export checksummed backup JSON (admin)
+POST /api/v1/security/backup/import restore backup, checksum verified (admin)
 ```
 
 Example response:
@@ -192,7 +212,7 @@ Example response:
 
 ## Architecture
 
-FastAPI core → explainable rule engine + pure-stdlib isolation-forest
+WAF + security-headers middleware → FastAPI core → explainable rule engine + pure-stdlib isolation-forest
 anomaly assist (capped, explained, never the sole blocker) + mule-graph
 analysis + persistent velocity counters (SQLite, Redis-ready interface)
 + SSE event bus + signed webhooks → black-gold SOC dashboard with charts,
@@ -217,6 +237,10 @@ config included.
       cooling enforcement, customer risk profile, mule graph export +
       dashboard visualization, PDF incident export, Python SDK, OpenAPI
       examples, 67 tests
+- [x] Phase 3 Upgrade (v0.6.0) — Enterprise security layers: WAF +
+      security headers, field-encryption vault, MFA simulation + device
+      binding, signed sessions, audit hash chain, backup/restore,
+      pentest checklist, 84 tests
 - [ ] Phase 4 — Gradient-boosting assist on synthetic labelled data
 - [ ] Phase 5 — Live demo deploy verification + hardening
 

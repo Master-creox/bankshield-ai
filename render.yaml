@@ -1,4 +1,4 @@
-# BankShield AI — Render deployment (Phase 3 / v0.5.0)
+# BankShield AI — Render deployment (Phase 3 Upgrade / v0.6.0)
 # Defensive prototype, synthetic data only. Set secrets in the Render
 # dashboard (Environment tab) — never commit real values here.
 services:
@@ -33,5 +33,15 @@ services:
         sync: false
       - key: BANKSHIELD_WEBHOOK_SECRET
         sync: false
+      - key: BANKSHIELD_ENCRYPTION_KEY
+        sync: false
+      - key: BANKSHIELD_MFA_PEPPER
+        sync: false
+      - key: BANKSHIELD_SESSION_SECRET
+        sync: false
+      - key: BANKSHIELD_WAF_ENABLED
+        value: "true"
+      - key: BANKSHIELD_WAF_MODE
+        value: block
       # Optional Redis velocity backend (requires `pip install redis`):
       # BANKSHIELD_VELOCITY_BACKEND=redis, BANKSHIELD_REDIS_URL=redis://...
