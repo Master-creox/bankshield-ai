@@ -1,4 +1,4 @@
-"""Black-gold SOC dashboard v0.9 (Phase 4 adaptive AI defence) (server-rendered, no external assets).
+"""Black-gold SOC dashboard v1.0.0 stable (Phase 4 Upgrade) (server-rendered, no external assets).
 
 Charts from /api/v1/stats/series — no CDN, no tracking. Phase 2: SSE live
 feed, analyst alert actions wired to the API, incident export, webhook status.
@@ -33,7 +33,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
   #feed div{padding:6px 0;border-bottom:1px solid #ffffff14}
   .live{color:#7dd87d;font-weight:700}
 </style></head><body>
-<h1>🛡️ BankShield AI <span style="font-size:16px;color:#b8ab8a">v0.9 · Phase 4 Adaptive AI Defence</span></h1>
+<h1>🛡️ BankShield AI <span style="font-size:16px;color:#b8ab8a">v1.0.0 · Phase 4 Upgrade Stable</span></h1>
 <div class="sub">Real-time bank fraud firewall — defensive prototype · synthetic data only · paisa jaane se pehle transaction roko</div>
 <div class="cards" id="cards"></div>
 <div class="grid">
@@ -63,7 +63,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
   <button class="small ghost" onclick="exportBackup()">⬇ Backup export</button></div>
 </div>
 <div class="grid">
-  <div class="panel"><h3>🧠 Adaptive AI defence (Phase 4)</h3><div id="adaptive" class="note">Loading adaptive status…</div>
+  <div class="panel"><h3>🧠 Adaptive AI defence (Phase 4 Upgrade)</h3><div id="adaptive" class="note">Loading adaptive status…</div>
   <button class="small ghost" onclick="runRedteam()">▶ Red-team simulations</button>
   <button class="small ghost" onclick="federatedSim()">▶ Federated round (sim)</button></div>
   <div class="panel"><h3>Attacker behaviour profiles</h3><div id="attackers" class="note">Loading…</div></div>

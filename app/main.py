@@ -1,4 +1,4 @@
-"""BankShield AI — FastAPI core (v0.9, Phase 4 adaptive AI defence).
+"""BankShield AI — FastAPI core (v1.0.0 stable, Phase 4 Upgrade).
 
 Defensive prototype. Synthetic data only. No real bank system is
 connected, scanned or touched.
@@ -42,20 +42,25 @@ from .mfa import (OTP_MAX_ATTEMPTS, OTP_TTL_SECONDS, MfaService,
                   mfa_demo_mode)
 from .waf import waf_enabled, waf_middleware, waf_mode
 from .config import validate_config
+from fastapi.middleware.gzip import GZipMiddleware
+from .hardening import (RELEASE_MANIFEST, TTLCache, body_size_middleware,
+                        production_readiness, safe_request_id)
 from .adaptive import (PLAYBOOKS, AdaptiveThresholds, AttackerProfiler,
                        FederatedSimulation, PlaybookEngine,
                        assess_voice_approval, guard_chatbot_input)
 
-app = FastAPI(title="BankShield AI", version="0.9.0",
+app = FastAPI(title="BankShield AI", version="1.0.0",
               description="Real-time bank fraud firewall prototype — synthetic data only.")
 app.state.rate_limiter = TokenBucketLimiter(
     int(os.environ.get("BANKSHIELD_RATE_LIMIT_PER_MIN", "300")))
 rate_limit_middleware(app, app.state.rate_limiter)
+body_size_middleware(app)
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 
 import time as _time
 @app.middleware("http")
 async def request_tracing(request: Request, call_next):
-    request_id = request.headers.get("X-Request-Id") or uuid.uuid4().hex
+    request_id = safe_request_id(request.headers.get("X-Request-Id"))
     request.state.request_id = request_id
     start = _time.perf_counter()
     response = await call_next(request)
@@ -180,12 +185,12 @@ class LoginEvent(BaseModel):
     ip: str
     country: str = "IN"
     home_country: str = "IN"
-    failed_attempts_10m: int = 0
+    failed_attempts_10m: int = Field(default=0, ge=0, le=100000)
     distinct_accounts_from_ip_10m: int = 0
     minutes_since_last_login: float | None = None
     last_login_country: str | None = None
-    otp_requests_10m: int = 0
-    api_requests_per_minute: int = 0
+    otp_requests_10m: int = Field(default=0, ge=0, le=100000)
+    api_requests_per_minute: int = Field(default=0, ge=0, le=1000000)
     headless_browser: bool = False
     lat: float | None = None
     lon: float | None = None
@@ -207,7 +212,7 @@ class TransactionEvent(BaseModel):
     transaction_id: str
     from_account: str
     to_account: str
-    amount: float = Field(gt=0)
+    amount: float = Field(gt=0, le=1_000_000_000)
     channel: str = "net_banking"
     device_id: str | None = None
     ip: str | None = None
@@ -219,10 +224,10 @@ class TransactionEvent(BaseModel):
     maker_ip: str | None = None
     checker_ip: str | None = None
     approval_seconds: float | None = None
-    session_risk: int = 0
+    session_risk: int = Field(default=0, ge=0, le=100)
     deepfake_approval_suspected: bool = False
     prompt_injection_attempt: bool = False
-    api_requests_per_minute: int = 0
+    api_requests_per_minute: int = Field(default=0, ge=0, le=1000000)
     headless_browser: bool = False
     sim_changed_hours_ago: float | None = None
     device_changed_hours_ago: float | None = None
@@ -230,9 +235,9 @@ class TransactionEvent(BaseModel):
     sensitive_reference: str | None = None  # stored encrypted only (v0.6)
     # Deepfake / voice-approval detector inputs (v0.9 simulation)
     approval_channel: str = "app"  # app | voice | video
-    voice_clone_probability: float | None = None
-    voice_liveness_score: float | None = None
-    video_liveness_score: float | None = None
+    voice_clone_probability: float | None = Field(default=None, ge=0, le=1)
+    voice_liveness_score: float | None = Field(default=None, ge=0, le=1)
+    video_liveness_score: float | None = Field(default=None, ge=0, le=1)
     lip_sync_mismatch: bool = False
 
 
@@ -240,7 +245,7 @@ class BeneficiaryCheck(BaseModel):
     tenant_id: str | None = None
     account_id: str
     payee_account: str
-    amount: float = Field(gt=0)
+    amount: float = Field(gt=0, le=1_000_000_000)
     added_minutes_ago: float
     channel: str = "net_banking"
 
@@ -267,7 +272,13 @@ def dashboard() -> str:
     return DASHBOARD_HTML
 
 
+_security_cache = TTLCache(ttl_seconds=5.0)
+
 def security_status() -> dict:
+    cached, hit = _security_cache.get(_security_status_uncached)
+    return {**cached, "cache_hit": hit, "cache_ttl_seconds": 5.0}
+
+def _security_status_uncached() -> dict:
     return {"waf_enabled": waf_enabled(), "waf_mode": waf_mode(),
             "waf_events": store.waf_summary(),
             "security_headers": ["CSP", "X-Content-Type-Options",
@@ -282,8 +293,8 @@ def security_status() -> dict:
 
 @app.get("/api/v1/health")
 def health() -> dict:
-    return {"status": "ok", "service": "bankshield-ai", "version": "0.9.0",
-            "phase": "4",
+    return {"status": "ok", "service": "bankshield-ai", "version": "1.0.0",
+            "phase": "4-upgrade",
             "api_stability": "v1 frozen; additive changes only",
             "config": validate_config(),
             "multi_tenant": True, "default_tenant": DEFAULT_TENANT,
@@ -316,12 +327,25 @@ def ready() -> dict:
               "database": bool(database_config()),
               "audit_chain": store.verify_audit_chain().get("valid", True)}
     return {"ready": all(checks.values()), "checks": checks,
-            "version": "0.9.0", "phase": "4", "data": "synthetic only"}
+            "version": "1.0.0", "phase": "4-upgrade", "data": "synthetic only"}
 
 
 @app.get("/api/v1/config/validate")
 def config_validate() -> dict:
     return validate_config()
+
+
+@app.get("/api/v1/security/review",
+         dependencies=[Depends(require_role("admin"))])
+def security_review() -> dict:
+    """v1.0 stable-release production-readiness review (honest)."""
+    return production_readiness()
+
+
+@app.get("/api/v1/release/info")
+def release_info() -> dict:
+    """Stable release manifest: version, API freeze, docs, SBOM."""
+    return RELEASE_MANIFEST
 
 
 @app.get("/api/v1/rules")
@@ -692,7 +716,7 @@ def webhook_status() -> dict:
 @app.post("/api/v1/webhooks/test", dependencies=[Depends(require_role("admin"))])
 def webhook_test() -> dict:
     result = webhooks.send_with_retry("webhook_test",
-                           {"service": "bankshield-ai", "version": "0.9.0",
+                           {"service": "bankshield-ai", "version": "1.0.0",
                             "data": "synthetic only"})
     store.record_webhook("webhook_test", result)
     if result.get("dead_letter"):
@@ -782,7 +806,7 @@ class ThreatIntelImport(BaseModel):
 
 class NotificationPreview(BaseModel):
     decision: str  # STEP_UP | HOLD | BLOCK
-    amount: float = Field(gt=0)
+    amount: float = Field(gt=0, le=1_000_000_000)
     reference: str
     language: str = "hinglish"
 
@@ -1124,9 +1148,9 @@ class ThresholdFeedback(BaseModel):
 
 class VoiceApprovalCheck(BaseModel):
     approval_channel: str = "voice"  # voice | video | app
-    voice_clone_probability: float | None = None
-    voice_liveness_score: float | None = None
-    video_liveness_score: float | None = None
+    voice_clone_probability: float | None = Field(default=None, ge=0, le=1)
+    voice_liveness_score: float | None = Field(default=None, ge=0, le=1)
+    video_liveness_score: float | None = Field(default=None, ge=0, le=1)
     lip_sync_mismatch: bool = False
     amount: float = 0
 
@@ -1134,7 +1158,7 @@ class VoiceApprovalCheck(BaseModel):
 class ChatbotGuardCheck(BaseModel):
     tenant_id: str | None = None
     text: str
-    session_risk: int = 0
+    session_risk: int = Field(default=0, ge=0, le=100)
     account_id: str | None = None
     ip: str | None = None
     device_id: str | None = None
@@ -1161,7 +1185,7 @@ class PlaybookDecision(BaseModel):
 
 @app.get("/api/v1/adaptive/status", dependencies=[Depends(require_role("viewer"))])
 def adaptive_status() -> dict:
-    return {"phase": "4", "version": "0.9.0",
+    return {"phase": "4-upgrade", "version": "1.0.0",
             "attackers": attacker_profiler.summary(),
             "thresholds": adaptive_thresholds.all_thresholds(),
             "federated": federated.status(),

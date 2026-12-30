@@ -214,12 +214,12 @@ def test_sdk_client_headers_and_paths(monkeypatch):
 
 def test_openapi_examples_and_health_v05():
     spec = client.get("/openapi.json").json()
-    assert spec["info"]["version"] == "0.9.0"
+    assert spec["info"]["version"] == "1.0.0"
     schemas = spec["components"]["schemas"]
     assert schemas["TransactionEvent"]["examples"][0]["channel"] == "upi"
     assert schemas["LoginEvent"]["examples"][0]["tenant_id"] == "demo-bank"
     health = client.get("/api/v1/health").json()
-    assert health["version"] == "0.9.0" and health["phase"] == "4"
+    assert health["version"] == "1.0.0" and health["phase"] == "4-upgrade"
     assert health["multi_tenant"] is True
     assert "upi" in health["channels"] and "rtgs" in health["channels"]
     dashboard = client.get("/").text

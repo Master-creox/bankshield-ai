@@ -1,5 +1,26 @@
 # Changelog
 
+## v1.0.0 — 2026-12-30 (Phase 4 Upgrade: Stable)
+- Stable-release hardening: request body-size cap (256 KiB default,
+  413 beyond, BANKSHIELD_MAX_BODY_BYTES), safe X-Request-Id
+  allow-list, numeric input bounds (amount/session-risk/liveness/
+  counters) with 422 outside range
+- Final security review (docs/security-review-v1.md): dangerous-sink
+  grep clean, auth/RBAC review, admin GET /api/v1/security/review
+  production-readiness checklist that always reports
+  production_ready=false for this synthetic-data prototype
+- Performance: 5s TTL cache for health security block (labelled),
+  gzip responses >=1 KiB, docs/performance.md
+- SBOM (CycloneDX, docs/sbom.cyclonedx.json + scripts/generate_sbom.py)
+  and dependency audit (pip-audit: no known vulnerabilities,
+  2026-12-30; docs/dependency-audit.md)
+- Migration guide v0.9.0 -> v1.0.0 (docs/migration-v1.md), no breaking
+  API changes, no DB migration required
+- Package metadata final (classifiers, docs/changelog URLs, version
+  1.0.0); NOT published to PyPI — pending owner account/approval
+- GET /api/v1/release/info manifest, dashboard v1.0.0 branding
+- 127 tests
+
 ## v0.9.0 — 2026-12-29 (Phase 4: Adaptive AI Defence)
 - Attacker behaviour profiling: hashed actor fingerprints, tactic
   classification (credential stuffing, account takeover, mule operator,

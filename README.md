@@ -58,6 +58,7 @@ BankShield AI watches that behaviour.
 | **Audit hash chain (v0.6)** | Every audit entry hash-linked to the previous; tamper/delete detection via verify endpoint |
 | **Backup/restore (v0.6)** | Checksummed JSON export/import, tampered backup refused, vault stays encrypted |
 | **Pentest checklist (v0.6)** | `docs/pentest-checklist.md` — authorized own-deployment testing only, automated in tests |
+| **Stable hardening (Phase 4 Upgrade v1.0.0)** | Body-size cap (413), safe request IDs, numeric input bounds, production-readiness security review, release manifest, gzip + health cache, SBOM + dependency audit, migration guide — stable `/api/v1`, still a synthetic-data prototype, not PyPI-published yet |
 | **Adaptive AI defence (Phase 4 v0.9)** | Attacker behaviour profiling (hashed fingerprints, tactic classification), adaptive per-tenant/channel thresholds, deepfake/voice-approval risk simulation, banking-chatbot prompt-injection guard, privacy-preserving federated-learning simulation, graph risk propagation, response playbooks with analyst approval, red-team simulation scenarios |
 | **Phase 1+2 Final (v0.8)** | Rule v4.0.0 tuning, false-positive guardrails, explainability report, rule versioning endpoint, SSE resume/replay, webhook retry + dead-letter, incident completeness, dashboard reconnect |
 | **Phase 3 Final (v0.7)** | API v1 stability freeze, `pyproject.toml` package-ready (not PyPI-published), `bankshield` CLI, config validation, `/ready`, graceful errors, request tracing, docs pages, load test |
@@ -102,7 +103,7 @@ python -m venv .venv
 # Dashboard: http://localhost:8000/   API docs: http://localhost:8000/docs
 ```
 
-Run tests (115 tests):
+Run tests (127 tests):
 
 ```bash
 .venv/bin/python -m pytest -q
@@ -196,6 +197,8 @@ POST /api/v1/sessions/revoke        revoke session (admin)
 GET  /api/v1/security/backup/export checksummed backup JSON (admin)
 POST /api/v1/security/backup/import restore backup, checksum verified (admin)
 GET  /api/v1/adaptive/status        Phase 4 adaptive defence status (viewer)
+GET  /api/v1/release/info           v1.0 stable release manifest
+GET  /api/v1/security/review        Production-readiness review (admin)
 GET  /api/v1/adaptive/attackers     attacker behaviour profiles (viewer)
 GET  /api/v1/adaptive/thresholds    per-tenant/channel decision bands
 POST /api/v1/adaptive/thresholds/feedback  analyst outcome adapts bands (analyst)
@@ -268,6 +271,10 @@ config included.
       adaptive thresholds, deepfake/voice guard, chatbot prompt-injection
       guard, federated-learning simulation, graph risk propagation,
       analyst-approved playbooks, red-team scenarios, 115 tests
+- [x] Phase 4 Upgrade (v1.0.0) — Stable release hardening: security
+      review fixes, performance tuning, SBOM/dependency audit, migration
+      guide, final package metadata (PyPI publish pending owner approval),
+      127 tests
 - [ ] Phase 5 — Live demo deploy verification + hardening
 
 ## Limitations (honest list)
