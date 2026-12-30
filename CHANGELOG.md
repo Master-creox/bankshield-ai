@@ -1,5 +1,21 @@
 # Changelog
 
+## v1.9.0 — 2026-12-30 (Frontend Upgrade)
+- Modern purple + blue + golden SOC frontend: rich gradients with
+  golden accents across dashboard, charts, tables and graph
+- Responsive layout (900px/640px), sticky topbar navigation, hero,
+  KPI cards, health-score ring
+- Live score-distribution and decision-mix canvas charts with
+  accessible bar fallback; SSE live feed preserved
+- Alert queue UI: search, priority filter, live count, bulk actions
+- Fraud-ring graph visualization UI and model-monitoring panels
+  wired to the Phase 5 APIs (review signal, no auto-retrain)
+- Hindi/English (Roman) toggle extended + persisted; accessibility
+  (skip link, focus, aria-live, reduced motion)
+- GET /api/v1/frontend/config manifest, docs/frontend.md, SBOM
+  regenerated
+- 232 tests; synthetic-data prototype, not PyPI-published
+
 ## v1.8.0 — 2026-12-30 (Phase 5 Level 5 Final Advance Upgrade)
 - Unified Phase 5 control center: one read-only tenant-scoped API
   aggregating stream plumbing (broker lag, backpressure/DLQ,

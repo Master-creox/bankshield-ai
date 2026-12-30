@@ -14,8 +14,8 @@ import uuid
 
 from fastapi.responses import JSONResponse
 
-VERSION = "1.8.0"
-PHASE = "phase-5-level-5-final"
+VERSION = "1.9.0"
+PHASE = "frontend-upgrade"
 DEFAULT_MAX_BODY_BYTES = 262_144  # 256 KiB — plenty for scoring events
 _SAFE_REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
@@ -160,7 +160,7 @@ def production_readiness(env=None) -> dict:
         "config_blockers": blockers,
         "config_warnings": warnings,
         "checks_passed": passed,
-        "note": ("v1.8.0 is a stable-API synthetic-data prototype. "
+        "note": ("v1.9.0 is a stable-API synthetic-data prototype. "
                  "Clearing every config blocker still does not make it "
                  "production banking software; real deployment needs "
                  "bank-grade infra, audits and compliance review."),
@@ -171,7 +171,7 @@ RELEASE_MANIFEST = {
     "service": "bankshield-ai",
     "version": VERSION,
     "phase": PHASE,
-    "release": "Phase 5 Level 5 Final Advance Upgrade",
+    "release": "Frontend Upgrade",
     "api_stability": "v1 frozen; additive changes only; breaking = /api/v2",
     "data": "synthetic only",
     "prototype": True,
@@ -189,6 +189,6 @@ RELEASE_MANIFEST = {
              "docs/phase5-upgrade-level-2.md",
              "docs/phase5-upgrade-level-3.md",
              "docs/phase5-upgrade-level-4.md",
-             "docs/phase5-level-5-final.md"],
+             "docs/phase5-level-5-final.md", "docs/frontend.md"],
     "sbom": "docs/sbom.cyclonedx.json",
 }

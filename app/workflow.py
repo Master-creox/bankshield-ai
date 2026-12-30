@@ -29,6 +29,11 @@ LABELS = {
         "schedule_export": "Schedule export",
         "skip_to_alerts": "Skip to alert queue",
         "prototype_note": "Prototype only: all data is synthetic, no real bank system is connected.",
+        "overview": "Overview", "live_charts": "Live charts",
+        "fraud_ring_graph": "Fraud ring graph",
+        "model_monitoring": "Model monitoring",
+        "health_score": "Health score",
+        "search_alerts": "Search alerts by account, status, priority",
     },
     "hi": {
         "title": "BankShield AI — SOC Dashboard",
@@ -48,6 +53,11 @@ LABELS = {
         "schedule_export": "Export schedule karo",
         "skip_to_alerts": "Alert queue par jao",
         "prototype_note": "Sirf prototype: saara data synthetic hai, koi asli bank system juda nahi hai.",
+        "overview": "Overview", "live_charts": "Live charts",
+        "fraud_ring_graph": "Fraud ring graph",
+        "model_monitoring": "Model monitoring",
+        "health_score": "Health score",
+        "search_alerts": "Account, status ya priority se alerts khojo",
     },
 }
 

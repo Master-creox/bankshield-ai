@@ -1,4 +1,4 @@
-"""Black-gold SOC dashboard v1.8.0 Phase 5 Level 5 Final Advance Upgrade (server-rendered, no external assets).
+"""Purple-blue-gold SOC frontend v1.9.0 Frontend Upgrade (server-rendered, no external assets).
 
 Charts from /api/v1/stats/series — no CDN, no tracking. Phase 2: SSE live
 feed, analyst alert actions wired to the API, incident export, webhook status.
@@ -7,7 +7,9 @@ feed, analyst alert actions wired to the API, incident export, webhook status.
 DASHBOARD_HTML = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BankShield AI — SOC Dashboard v1.8.0</title>
+<meta name="description" content="BankShield AI purple blue golden SOC frontend — defensive prototype, synthetic data only">
+<meta name="theme-color" content="#4c1d95">
+<title>BankShield AI — SOC Dashboard v1.9.0</title>
 <style>
   body{background:#0a0a0c;color:#f5eeda;font-family:system-ui,Segoe UI,Roboto,sans-serif;margin:0;padding:24px}
   h1{color:#e8b93e;margin:0 0 4px} .sub{color:#b8ab8a;margin-bottom:20px}
@@ -37,13 +39,42 @@ DASHBOARD_HTML = """<!DOCTYPE html>
   .skip:focus{left:12px;top:12px;z-index:10}
   select{background:#0a0a0c;color:#f5eeda;border:1px solid #e8b93e55;border-radius:8px;padding:10px}
   @media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
+:root{--gold:#f2c14e;--gold2:#ffe29a;--purple:#8b5cf6;--blue:#2563eb;--cyan:#38bdf8;--text:#f7f2ff;--muted:#c9bfe8;--line:rgba(242,193,78,.38)}
+*{box-sizing:border-box}html{scroll-behavior:smooth}
+body{background:radial-gradient(900px 500px at 10% -10%,#6d28d9 0,transparent 55%),radial-gradient(900px 600px at 95% 0,#1d4ed8 0,transparent 55%),linear-gradient(145deg,#07051a,#160b3d 45%,#071a4d);color:var(--text);padding:0 22px 36px;min-height:100vh}
+.topbar{position:sticky;top:0;z-index:20;display:flex;gap:14px;align-items:center;justify-content:space-between;padding:13px 4px;background:linear-gradient(90deg,rgba(76,29,149,.94),rgba(30,64,175,.94));border-bottom:1px solid var(--line);backdrop-filter:blur(14px)}
+.brand{font-weight:900;color:var(--gold2)}nav{display:flex;gap:8px;flex-wrap:wrap}nav a{color:#fff;text-decoration:none;padding:8px 11px;border-radius:999px;border:1px solid rgba(255,255,255,.25)}nav a:hover,nav a:focus-visible{background:linear-gradient(90deg,var(--purple),var(--blue));outline:2px solid var(--gold)}
+main{max-width:1440px;margin:0 auto}.hero{margin:26px 0 18px;padding:28px;border-radius:26px;background:linear-gradient(120deg,rgba(109,40,217,.9),rgba(37,99,235,.85) 58%,rgba(242,193,78,.3));border:1px solid var(--line);box-shadow:0 24px 70px rgba(0,0,0,.38)}
+h1{color:#fff;font-size:clamp(32px,5vw,56px);line-height:1.02}h1 .accent{color:var(--gold2)}.sub{color:#ede9fe;font-size:clamp(15px,2vw,19px)}
+.card,.panel{background:linear-gradient(155deg,rgba(43,22,102,.88),rgba(10,42,110,.82));border-color:var(--line);border-radius:18px;box-shadow:0 14px 36px rgba(0,0,0,.25)}
+.card .n{color:var(--gold2);overflow-wrap:anywhere}.card .l,.note,.bar-row .name{color:var(--muted)}.panel h3,.section-title{color:var(--gold2)}
+.grid{grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr));gap:16px}
+button{background:linear-gradient(90deg,var(--gold),#f59e0b);color:#241047;border-radius:11px}button.ghost{background:linear-gradient(90deg,rgba(139,92,246,.3),rgba(37,99,235,.3));color:#fff;border-color:var(--gold)}button[aria-pressed="true"]{background:linear-gradient(90deg,var(--purple),var(--blue));color:#fff;box-shadow:inset 0 0 0 2px var(--gold)}
+input,select{background:rgba(7,5,26,.9);color:var(--text);border-color:var(--line);border-radius:11px;max-width:100%}
+.table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:18px;background:rgba(13,10,42,.85)}table{min-width:760px;background:transparent}th{color:var(--gold2);background:linear-gradient(90deg,rgba(91,33,182,.7),rgba(29,78,216,.7))}
+.bar{background:linear-gradient(90deg,var(--purple),var(--cyan),var(--gold));border-radius:999px}pre{background:rgba(7,5,26,.94);border:1px solid var(--line)}
+canvas.chart{width:100%;height:220px;display:block;background:linear-gradient(160deg,rgba(76,29,149,.4),rgba(29,78,216,.32));border:1px solid rgba(255,255,255,.16);border-radius:14px}
+.health-ring{width:150px;height:150px;border-radius:50%;display:grid;place-items:center;margin:8px auto;background:conic-gradient(var(--gold) calc(var(--score,0)*1%),rgba(255,255,255,.14) 0);position:relative}.health-ring:before{content:"";position:absolute;inset:14px;border-radius:50%;background:linear-gradient(145deg,#2e1065,#172554)}.health-ring strong{position:relative;font-size:34px;color:var(--gold2)}
+.model-card{border:1px solid rgba(255,255,255,.17);border-radius:14px;padding:13px;margin:10px 0;background:rgba(255,255,255,.055)}.badge{display:inline-block;padding:3px 8px;border-radius:999px;background:linear-gradient(90deg,var(--purple),var(--blue));color:#fff;font-size:12px;font-weight:800}.badge.gold{background:linear-gradient(90deg,var(--gold),#f59e0b);color:#241047}
+.toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:14px 0}.toolbar input[type=search]{flex:1 1 240px}
+:focus-visible{outline:3px solid var(--gold2);outline-offset:3px}.skip{background:var(--gold);color:#241047}
+@media(max-width:900px){body{padding:0 14px 28px}.topbar{align-items:flex-start;flex-direction:column}.hero{padding:22px}.bar-row .name{width:120px}}
+@media(max-width:640px){.cards{grid-template-columns:repeat(2,minmax(0,1fr))}.card{padding:13px}.card .n{font-size:22px}button{width:100%;margin-right:0}.small{width:auto}nav a{padding:7px 9px;font-size:13px}.hero{border-radius:20px}canvas.chart{height:180px}}
 </style></head><body>
 <a class="skip" href="#alerts-heading" data-i18n="skip_to_alerts">Skip to alert queue</a>
-<div role="group" aria-label="Language / Bhasha" style="text-align:right"><span data-i18n="language">Language</span>: <button class="small ghost" onclick="setLang('en')" aria-label="English">EN</button><button class="small ghost" onclick="setLang('hi')" aria-label="Hindi (Roman)">HI</button></div>
+<header class="topbar"><div class="brand">🛡️ BankShield AI · v1.9.0 Frontend Upgrade</div><nav aria-label="Dashboard sections"><a href="#overview" data-i18n="overview">Overview</a><a href="#charts" data-i18n="live_charts">Live charts</a><a href="#fraud-rings" data-i18n="fraud_ring_graph">Fraud ring graph</a><a href="#models" data-i18n="model_monitoring">Model monitoring</a><a href="#alerts-heading" data-i18n="alert_queue">Analyst alert queue</a></nav><div role="group" aria-label="Language / Bhasha"><span data-i18n="language">Language</span>: <button class="small ghost" id="lang-en" aria-pressed="true" onclick="setLang('en')" aria-label="English">EN</button><button class="small ghost" id="lang-hi" aria-pressed="false" onclick="setLang('hi')" aria-label="Hindi (Roman)">HI</button></div></header>
 <main aria-label="BankShield SOC dashboard">
-<h1>🛡️ BankShield AI <span style="font-size:16px;color:#b8ab8a">v1.8.0 · Phase 5 Level 5 Final · Analyst Workflow · Control Center · Health Score · Final Simulation · Executive Report</span></h1>
-<div class="sub" data-i18n="subtitle">Real-time bank fraud firewall — defensive prototype · synthetic data only · paisa jaane se pehle transaction roko</div>
-<div class="cards" id="cards"></div>
+<section class="hero" id="overview"><h1>🛡️ BankShield <span class="accent">AI</span></h1><div class="sub" data-i18n="subtitle">Real-time bank fraud firewall — defensive prototype · synthetic data only · paisa jaane se pehle transaction roko</div><p class="note">v1.9.0 · Frontend Upgrade · Phase 5 Level 5 Final · Analyst Workflow · Purple + Blue + Golden SOC</p></section>
+<div class="cards" id="cards" aria-live="polite"></div>
+<section class="grid" id="charts" aria-label="Live charts and health">
+  <div class="panel"><h3 data-i18n="health_score">Health score</h3><div id="healthscore" class="note">Loading health…</div></div>
+  <div class="panel"><h3 data-i18n="live_charts">Live charts</h3><canvas id="scoreChart" class="chart" role="img" aria-label="Live score distribution chart"></canvas><div class="note">Purple-blue-gold live chart from synthetic decision scores. Bars below are the accessible data view.</div></div>
+  <div class="panel"><h3>Decision mix</h3><canvas id="decisionChart" class="chart" role="img" aria-label="Live decision mix chart"></canvas><div id="decisionLegend" class="note">Loading decisions…</div></div>
+</section>
+<section class="grid">
+  <div class="panel" id="fraud-rings"><h3 data-i18n="fraud_ring_graph">Fraud ring graph</h3><div id="ringviz" class="note" aria-live="polite">Loading fraud-ring visualization…</div><div class="note">Golden transfer edges · blue shared-IP · purple shared-device. Review signal, not proof.</div></div>
+  <div class="panel" id="models"><h3 data-i18n="model_monitoring">Model monitoring</h3><div id="modelmonitoring" class="note" aria-live="polite">Loading model monitoring…</div></div>
+</section>
 <div class="grid">
   <div class="panel"><h3 data-i18n="score_distribution">Score distribution</h3><div id="hist"></div></div>
   <div class="panel"><h3 data-i18n="top_signals">Top signals</h3><div id="signals"></div></div>
@@ -120,18 +151,18 @@ DASHBOARD_HTML = """<!DOCTYPE html>
   <button class="small ghost" onclick="createSchedule()" data-i18n="schedule_export">Schedule export</button>
   <div class="note">Simulation only — nothing is emailed or uploaded.</div></div>
 </div>
-<h3 id="alerts-heading" tabindex="-1" style="color:#e8b93e" data-i18n="alert_queue">Analyst alert queue</h3>
+<h3 id="alerts-heading" class="section-title" tabindex="-1" data-i18n="alert_queue">Analyst alert queue</h3><div class="toolbar"><input id="alertsearch" type="search" data-i18n-placeholder="search_alerts" placeholder="Search alerts by account, status, priority" aria-label="Search alerts" oninput="renderAlerts()"><select id="alertpriority" aria-label="Filter by priority" onchange="renderAlerts()"><option value="">All priorities</option><option>P1</option><option>P2</option><option>P3</option></select><span id="alertcount" role="status" aria-live="polite"></span></div>
 <div role="group" aria-label="Bulk alert actions">
 <label><input type="checkbox" id="selectall" onchange="toggleAll(this)"> <span data-i18n="select_all">Select all alerts</span></label>
 <select id="bulkaction" aria-label="Bulk action"><option value="assign">assign</option><option value="escalate">escalate</option><option value="release">release</option><option value="confirm_fraud">confirm fraud</option><option value="freeze">freeze</option></select>
 <button class="small" onclick="bulkAction()" data-i18n="bulk_action">Bulk action on selected alerts</button>
 <span id="bulkresult" role="status" aria-live="polite"></span></div>
-<table aria-label="Analyst alert queue"><thead><tr><th scope="col">Select</th><th scope="col">ID</th><th>Priority</th><th>Severity</th><th>Account</th><th>Status</th><th>Assignee</th><th>Actions</th></tr></thead>
-<tbody id="alerts"></tbody></table>
+<div class="table-wrap"><table aria-label="Analyst alert queue"><thead><tr><th scope="col">Select</th><th scope="col">ID</th><th>Priority</th><th>Severity</th><th>Account</th><th>Status</th><th>Assignee</th><th>Actions</th></tr></thead>
+<tbody id="alerts"></tbody></table></div>
 <pre id="demo" style="display:none"></pre>
-<h3 style="color:#e8b93e" data-i18n="recent_decisions">Recent decisions</h3>
-<table><thead><tr><th>Transaction</th><th>Account</th><th>Amount (₹)</th><th>Score</th><th>Decision</th><th>Top signal</th></tr></thead>
-<tbody id="rows"></tbody></table>
+<h3 class="section-title" data-i18n="recent_decisions">Recent decisions</h3>
+<div class="table-wrap"><table aria-label="Recent decisions"><thead><tr><th>Transaction</th><th>Account</th><th>Amount (₹)</th><th>Score</th><th>Decision</th><th>Top signal</th></tr></thead>
+<tbody id="rows"></tbody></table></div>
 <div class="note">Prototype only: all data is synthetic, no real bank system is connected.
 Adaptive thresholds · attacker profiling · deepfake/voice guard · chatbot prompt-injection guard · federated simulation · graph risk propagation · playbooks with analyst approval · WAF + security headers · field encryption vault · MFA + device binding · audit hash chain · backup/restore · Multi-tenant isolation · channels UPI/IMPS/NEFT/RTGS/card · SIM-swap + beneficiary cooling · Decisions: 0–39 Allow · 40–64 Step-up · 65–84 Hold · 85–100 Block.
 ML anomaly is an assist signal (capped), never the sole blocker. RBAC: viewer reads, analyst acts, admin runs demo/scenarios. Customer notifications are preview-only.</div>
@@ -190,12 +221,7 @@ async function refreshAlerts(){
   try{
     const a=await (await fetch('/api/v1/alerts',{headers:headers()})).json();
     if(!Array.isArray(a)) throw new Error('auth');
-    document.getElementById('alerts').innerHTML=a.slice(0,15).map(x=>
-      `<tr><td><input type="checkbox" class="alertcheck" value="${x.id}" aria-label="Select alert ${x.id}"></td><td>${x.id}</td><td>${x.priority||'P2'}</td><td>${x.severity}</td>`+
-      `<td>${x.account_id}</td><td>${x.status}</td><td>${x.assignee||'—'}</td>`+
-      `<td>${['assign','escalate','release','confirm_fraud','freeze'].map(act=>
-        `<button class="small ghost" onclick="alertAction(${x.id},'${act}')">${act.replace('_',' ')}</button>`).join('')}</td></tr>`).join('')
-      || '<tr><td colspan="8">No alerts yet — run the simulation.</td></tr>';
+    allAlerts=a; renderAlerts();
   }catch(e){
     document.getElementById('alerts').innerHTML=
       '<tr><td colspan="8">Enter API key to load the alert queue.</td></tr>';
@@ -245,6 +271,34 @@ function connectFeed(){
     });
   });
 }
+let allAlerts=[];
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function drawBars(id,values,labels){const c=document.getElementById(id);if(!c)return;const dpr=window.devicePixelRatio||1;const w=c.clientWidth||640,h=c.clientHeight||220;c.width=w*dpr;c.height=h*dpr;const x=c.getContext('2d');x.scale(dpr,dpr);x.clearRect(0,0,w,h);const max=Math.max(...values,1);const bw=w/Math.max(values.length,1);values.forEach((v,i)=>{const bh=(h-48)*v/max;const g=x.createLinearGradient(0,h-bh,0,h);g.addColorStop(0,'#f2c14e');g.addColorStop(.45,'#38bdf8');g.addColorStop(1,'#7c3aed');x.fillStyle=g;x.beginPath();if(x.roundRect)x.roundRect(i*bw+8,h-28-bh,Math.max(8,bw-16),bh,7);else x.rect(i*bw+8,h-28-bh,Math.max(8,bw-16),bh);x.fill();x.fillStyle='#f7f2ff';x.font='12px system-ui';x.textAlign='center';x.fillText(String(v),i*bw+bw/2,h-34-bh);x.fillStyle='#c9bfe8';x.fillText(labels[i]||'',i*bw+bw/2,h-8);});}
+async function refreshFrontend(){
+  try{const h=await (await fetch('/api/v1/phase5/health',{headers:headers()})).json();
+    document.getElementById('healthscore').innerHTML=`<div class="health-ring" style="--score:${h.score}"><strong>${h.score}</strong></div><div style="text-align:center"><span class="badge gold">Grade ${esc(h.grade)}</span> <span class="badge">${esc(h.status)}</span></div><p>${Object.entries(h.components||{}).map(([k,v])=>`${esc(k)}: ${v}`).join(' · ')}</p><p>${esc(h.note||'')}</p>`;
+  }catch(e){document.getElementById('healthscore').textContent='Health unavailable — enter API key if configured.';}
+  try{const s=await (await fetch('/api/v1/stats',{headers:headers()})).json();const vals=[s.allowed||0,s.step_up||0,s.held||0,s.blocked||0];drawBars('decisionChart',vals,['Allow','Step-up','Hold','Block']);document.getElementById('decisionLegend').textContent=`Allow ${vals[0]} · Step-up ${vals[1]} · Hold ${vals[2]} · Block ${vals[3]}`;
+    const series=await (await fetch('/api/v1/stats/series',{headers:headers()})).json();drawBars('scoreChart',series.score_histogram||[],(series.score_histogram||[]).map((_,i)=>String(i*10)));
+  }catch(e){}
+  try{const g=await (await fetch('/api/v1/graph/fraud-rings/visualization',{headers:headers()})).json();const el=document.getElementById('ringviz');
+    if(!(g.nodes||[]).length){el.innerHTML='No fraud ring in this tenant yet — score linked synthetic transfers or run scenarios, then refresh. Empty graph is shown honestly.';}
+    else{const W=g.canvas?.width||420,H=g.canvas?.height||440;const pos={};g.nodes.forEach(n=>pos[n.id]=n);const colors={transfer:'#f2c14e',shared_ip:'#38bdf8',shared_device:'#a78bfa'};
+      const edges=(g.edges||[]).filter(e=>pos[e.source]&&pos[e.target]).map(e=>`<line x1="${pos[e.source].x}" y1="${pos[e.source].y}" x2="${pos[e.target].x}" y2="${pos[e.target].y}" stroke="${colors[e.type]||'#f2c14e'}" stroke-width="2.5" opacity=".9"><title>${esc(e.type)}</title></line>`).join('');
+      const nodes=g.nodes.map(n=>`<g><circle cx="${n.x}" cy="${n.y}" r="${n.radius||12}" fill="${n.suspect?'#7c3aed':'#2563eb'}" stroke="#f2c14e" stroke-width="2.5"><title>${esc(n.id)} risk ${esc(n.risk_score??'')}</title></circle><text x="${n.x}" y="${n.y-(n.radius||12)-5}" fill="#f7f2ff" font-size="10" text-anchor="middle">${esc(String(n.id).slice(0,16))}</text></g>`).join('');
+      el.innerHTML=`<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Fraud ring graph with ${g.node_count} nodes and ${g.edge_count} edges">${edges}${nodes}</svg><div>${g.ring_count} ring(s) · ${g.node_count} nodes · ${g.edge_count} edges</div>`;}
+  }catch(e){document.getElementById('ringviz').textContent='Fraud-ring graph unavailable — enter API key if configured.';}
+  try{const m=await (await fetch('/api/v1/models/monitoring',{headers:headers()})).json();
+    document.getElementById('modelmonitoring').innerHTML=(m.models||[]).map(model=>{const pts=(model.series||[]).map((p,i)=>`${i*12},${58-(p.f1*48)}`).join(' ');return `<article class="model-card"><strong>${esc(model.name)}</strong> <span class="badge ${model.health==='healthy'?'gold':''}">${esc(model.health)}</span><div>F1 ${model.latest?.f1} · PSI ${model.feature_psi} (${esc(model.psi_band)}) · p95 ${model.latest?.latency_p95_ms} ms · errors ${((model.latest?.error_rate||0)*100).toFixed(2)}%</div><svg viewBox="0 0 276 64" width="100%" role="img" aria-label="${esc(model.name)} F1 trend"><polyline points="${pts}" fill="none" stroke="#38bdf8" stroke-width="4" opacity=".55" transform="translate(0 3)"/><polyline points="${pts}" fill="none" stroke="#f2c14e" stroke-width="2.5"/></svg><div class="note">${(model.health_reasons||[]).map(esc).join(' · ')||'No threshold alert. Analyst review still required; no auto-retrain.'}</div></article>`;}).join('')||'No models registered.';
+  }catch(e){document.getElementById('modelmonitoring').textContent='Model monitoring unavailable — enter API key if configured.';}
+}
+function renderAlerts(){
+  const q=(document.getElementById('alertsearch')?.value||'').toLowerCase();const pr=document.getElementById('alertpriority')?.value||'';
+  const rows=allAlerts.filter(x=>(!pr||x.priority===pr)&&(!q||JSON.stringify(x).toLowerCase().includes(q))).slice(0,25);
+  const count=document.getElementById('alertcount');if(count)count.textContent=rows.length+' alert(s) shown';
+  document.getElementById('alerts').innerHTML=rows.map(x=>`<tr><td><input type="checkbox" class="alertcheck" value="${x.id}" aria-label="Select alert ${x.id}"></td><td>${x.id}</td><td>${esc(x.priority||'P2')}</td><td>${esc(x.severity)}</td><td>${esc(x.account_id)}</td><td>${esc(x.status)}</td><td>${esc(x.assignee||'—')}</td><td>${['assign','escalate','release','confirm_fraud','freeze'].map(act=>`<button class="small ghost" onclick="alertAction(${x.id},'${act}')">${act.replace('_',' ')}</button>`).join('')}</td></tr>`).join('')||'<tr><td colspan="8">No matching alerts.</td></tr>';
+}
+
 const _refresh=refresh;
 async function refreshPhase2(){
   try{
@@ -268,7 +322,7 @@ async function refreshPhase3(){
       const pos={}; const cx=260,cy=150,R=115;
       nodes.forEach((n,i)=>{const a=2*Math.PI*i/nodes.length;pos[n.id]=[cx+R*Math.cos(a),cy+R*Math.sin(a)];});
       const edges=(g.edges||[]).filter(e=>pos[e.source]&&pos[e.target]).slice(0,60)
-        .map(e=>`<line x1="${pos[e.source][0]}" y1="${pos[e.source][1]}" x2="${pos[e.target][0]}" y2="${pos[e.target][1]}" stroke="#e8b93e66" stroke-width="1.5"/>`).join('');
+        .map(e=>`<line x1="${pos[e.source][0]}" y1="${pos[e.source][1]}" x2="${pos[e.target][0]}" y2="${pos[e.target][1]}" stroke="#f2c14e" stroke-width="1.5"/>`).join('');
       const circles=nodes.map(n=>`<g><circle cx="${pos[n.id][0]}" cy="${pos[n.id][1]}" r="${n.suspect?13:9}" fill="${n.suspect?'#ff5c5c':'#e8b93e'}"/><text x="${pos[n.id][0]}" y="${pos[n.id][1]-16}" fill="#f5eeda" font-size="9" text-anchor="middle">${n.id.slice(0,14)}</text></g>`).join('');
       document.getElementById('graphviz').innerHTML=
         `<svg viewBox="0 0 520 300" width="100%">${edges}${circles}</svg>`+
@@ -334,10 +388,10 @@ async function federatedSim(){
   el.textContent=JSON.stringify(await r.json(),null,2); refresh();
 }
 async function setLang(lang){
-  document.documentElement.lang = lang==='hi' ? 'hi-Latn' : 'en';
+  document.documentElement.lang = lang==='hi' ? 'hi-Latn' : 'en'; try{localStorage.setItem('bankshield-lang',lang);}catch(e){} document.getElementById('lang-en')?.setAttribute('aria-pressed',String(lang==='en')); document.getElementById('lang-hi')?.setAttribute('aria-pressed',String(lang==='hi'));
   try{ const r=await (await fetch('/api/v1/i18n/labels?lang='+lang)).json();
     document.querySelectorAll('[data-i18n]').forEach(el=>{
-      const v=r.labels[el.dataset.i18n]; if(v) el.textContent=v;});
+      const v=r.labels[el.dataset.i18n]; if(v) el.textContent=v;}); document.querySelectorAll('[data-i18n-placeholder]').forEach(el=>{const v=r.labels[el.dataset.i18nPlaceholder]; if(v) el.placeholder=v;});
   }catch(e){}
 }
 function toggleAll(box){document.querySelectorAll('.alertcheck').forEach(c=>c.checked=box.checked);}
@@ -389,8 +443,8 @@ async function runSchedule(id){
   const el=document.getElementById('demo'); el.style.display='block';
   el.textContent=JSON.stringify(await r.json(),null,2); refreshWorkflow();
 }
-refresh=async function(){ await _refresh(); refreshAlerts(); refreshWebhook(); refreshPhase2(); refreshPhase3(); refreshSecurity(); refreshAdaptive(); refreshWorkflow(); };
-refresh(); setInterval(refresh, 10000); connectFeed();
+refresh=async function(){ await _refresh(); refreshAlerts(); refreshWebhook(); refreshPhase2(); refreshPhase3(); refreshSecurity(); refreshAdaptive(); refreshWorkflow(); refreshFrontend(); };
+refresh(); try{const saved=localStorage.getItem('bankshield-lang'); if(saved) setLang(saved);}catch(e){} setInterval(refresh, 10000); connectFeed(); window.addEventListener('resize',()=>refreshFrontend());
 </main>
 </script></body></html>
 """

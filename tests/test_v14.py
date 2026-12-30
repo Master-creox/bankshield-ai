@@ -1,4 +1,4 @@
-"""v1.4.0 Phase 5 Upgrade 1 tests (carried into v1.8.0): backpressure/dead-letter simulation,
+"""v1.4.0 Phase 5 Upgrade 1 tests (carried into v1.9.0): backpressure/dead-letter simulation,
 fraud-ring visualization data, model A/B test, alert correlation."""
 from datetime import datetime, timezone
 from pathlib import Path
@@ -19,10 +19,10 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def test_version_phase5_upgrade1():
     h = client.get("/api/v1/health").json()
-    assert h["version"] == "1.8.0" and h["phase"] == "phase-5-level-5-final"
+    assert h["version"] == "1.9.0" and h["phase"] == "frontend-upgrade"
     info = client.get("/api/v1/release/info").json()
-    assert info["version"] == "1.8.0"
-    assert info["release"] == "Phase 5 Level 5 Final Advance Upgrade"
+    assert info["version"] == "1.9.0"
+    assert info["release"] == "Frontend Upgrade"
     assert "docs/phase5-upgrade-1.md" in info["docs"]
     assert info["package"]["published_to_pypi"] is False
 
@@ -202,7 +202,7 @@ def test_alert_correlation_endpoint_and_dashboard_docs():
     assert body["method"].startswith("same-account")
     assert body["data"] == "synthetic only"
     page = client.get("/").text
-    assert "v1.8.0" in page and "Phase 5 Upgrade Level 2" in page
+    assert "v1.9.0" in page and "Phase 5 Upgrade Level 2" in page
     assert "backpressure" in page.lower()
     assert "dead-letter" in page.lower()
     assert "alert correlation" in page.lower()

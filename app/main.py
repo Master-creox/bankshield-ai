@@ -1,4 +1,4 @@
-"""BankShield AI — FastAPI core (v1.8.0, Phase 5 Level 5 Final Advance Upgrade).
+"""BankShield AI — FastAPI core (v1.9.0, Frontend Upgrade).
 
 Defensive prototype. Synthetic data only. No real bank system is
 connected, scanned or touched.
@@ -69,7 +69,7 @@ from .adaptive import (PLAYBOOKS, AdaptiveThresholds, AttackerProfiler,
                        FederatedSimulation, PlaybookEngine,
                        assess_voice_approval, guard_chatbot_input)
 
-app = FastAPI(title="BankShield AI", version="1.8.0",
+app = FastAPI(title="BankShield AI", version="1.9.0",
               description="Real-time bank fraud firewall prototype — synthetic data only.")
 app.state.rate_limiter = TokenBucketLimiter(
     int(os.environ.get("BANKSHIELD_RATE_LIMIT_PER_MIN", "300")))
@@ -305,6 +305,30 @@ def dashboard() -> str:
     return DASHBOARD_HTML
 
 
+@app.get("/api/v1/frontend/config")
+def frontend_config() -> dict:
+    """v1.9.0 frontend manifest for the purple-blue-gold SOC UI."""
+    return {"version": "1.9.0", "phase": "frontend-upgrade",
+            "release": "Frontend Upgrade",
+            "theme": {"name": "purple-blue-golden",
+                      "purple": "#7c3aed", "blue": "#2563eb",
+                      "gold": "#f2c14e", "gradients": True},
+            "layout": {"responsive": True,
+                       "breakpoints_px": [640, 900],
+                       "sticky_topbar": True, "table_scroll": True},
+            "panels": ["health_score", "live_charts", "decision_mix",
+                       "fraud_ring_graph", "model_monitoring",
+                       "alert_queue", "recent_decisions"],
+            "languages": ["en", "hi"], "hindi_script": "roman",
+            "accessibility": ["skip_link", "focus_visible",
+                              "aria_live", "canvas_fallback_bars",
+                              "reduced_motion", "keyboard_buttons"],
+            "external_assets": False, "data": "synthetic only",
+            "prototype": True,
+            "note": "defensive prototype frontend; no real bank "
+                    "system is connected"}
+
+
 _security_cache = TTLCache(ttl_seconds=5.0)
 
 def security_status() -> dict:
@@ -326,8 +350,8 @@ def _security_status_uncached() -> dict:
 
 @app.get("/api/v1/health")
 def health() -> dict:
-    return {"status": "ok", "service": "bankshield-ai", "version": "1.8.0",
-            "phase": "phase-5-level-5-final",
+    return {"status": "ok", "service": "bankshield-ai", "version": "1.9.0",
+            "phase": "frontend-upgrade",
             "api_stability": "v1 frozen; additive changes only",
             "config": validate_config(),
             "multi_tenant": True, "default_tenant": DEFAULT_TENANT,
@@ -360,7 +384,7 @@ def ready() -> dict:
               "database": bool(database_config()),
               "audit_chain": store.verify_audit_chain().get("valid", True)}
     return {"ready": all(checks.values()), "checks": checks,
-            "version": "1.8.0", "phase": "phase-5-level-5-final", "data": "synthetic only"}
+            "version": "1.9.0", "phase": "frontend-upgrade", "data": "synthetic only"}
 
 
 @app.get("/api/v1/config/validate")
@@ -763,7 +787,7 @@ def webhook_status() -> dict:
 @app.post("/api/v1/webhooks/test", dependencies=[Depends(require_role("admin"))])
 def webhook_test() -> dict:
     result = webhooks.send_with_retry("webhook_test",
-                           {"service": "bankshield-ai", "version": "1.8.0",
+                           {"service": "bankshield-ai", "version": "1.9.0",
                             "data": "synthetic only"})
     store.record_webhook("webhook_test", result)
     if result.get("dead_letter"):
@@ -1232,7 +1256,7 @@ class PlaybookDecision(BaseModel):
 
 @app.get("/api/v1/adaptive/status", dependencies=[Depends(require_role("viewer"))])
 def adaptive_status() -> dict:
-    return {"phase": "phase-5-level-5-final", "version": "1.8.0",
+    return {"phase": "frontend-upgrade", "version": "1.9.0",
             "attackers": attacker_profiler.summary(),
             "thresholds": adaptive_thresholds.all_thresholds(),
             "federated": federated.status(),
@@ -1582,7 +1606,7 @@ def run_export_schedule(schedule_id: int, actor: str = "analyst",
                                    next_run(schedule["cadence"]), actor)
 
 
-# --- Phase 4 Final suite (carried into v1.8.0): simulation suite, executive summary,
+# --- Phase 4 Final suite (carried into v1.9.0): simulation suite, executive summary,
 # honest compliance mapping (mapping only, never certification) ---
 @app.get("/api/v1/simulation/suite",
          dependencies=[Depends(require_role("viewer"))])
@@ -1620,7 +1644,7 @@ def executive_page() -> str:
     return EXECUTIVE_HTML
 
 
-# --- Phase 5 (v1.3.0, carried into v1.8.0): streaming simulation, fraud rings,
+# --- Phase 5 (v1.3.0, carried into v1.9.0): streaming simulation, fraud rings,
 # customer risk journey, ML model registry simulation ---
 class StreamPublish(BaseModel):
     topic: str = Field(default="transactions", min_length=1, max_length=80)
@@ -1714,7 +1738,7 @@ def model_drift(name: str, current_f1: float = 0.90) -> dict:
     return result
 
 
-# --- v1.4.0 Phase 5 Upgrade 1 (carried into v1.8.0): backpressure + dead-letter,
+# --- v1.4.0 Phase 5 Upgrade 1 (carried into v1.9.0): backpressure + dead-letter,
 # fraud-ring visualization data, model A/B test, alert correlation ---
 class BackpressurePublish(BaseModel):
     key: str = Field(default="ACC-1001", max_length=120)
@@ -1802,7 +1826,7 @@ def model_ab_test(name: str, body: ABTestRequest) -> dict:
 
 
 
-# --- v1.5.0 Phase 5 Upgrade Level 2 (carried into v1.8.0): exactly-once stream simulation,
+# --- v1.5.0 Phase 5 Upgrade Level 2 (carried into v1.9.0): exactly-once stream simulation,
 # fraud-ring case linking, SHAP-like explainability, SLA escalation ---
 class ExactlyOncePublish(BaseModel):
     producer_id: str = Field(default="bankshield-producer",
@@ -1908,7 +1932,7 @@ def analyst_sla_escalations_run(
     return result
 
 
-# --- v1.6.0 Phase 5 Upgrade Level 3 (carried into v1.8.0): schema registry simulation,
+# --- v1.6.0 Phase 5 Upgrade Level 3 (carried into v1.9.0): schema registry simulation,
 # fraud-ring temporal evolution, fairness audit, shift handover ---
 class SchemaRegister(BaseModel):
     subject: str = Field(min_length=1, max_length=120)
@@ -2025,7 +2049,7 @@ def analyst_shift_handover(
         raise HTTPException(422, "format must be json or markdown")
     return {"tenant_id": tenant, **report}
 
-# --- v1.7.0 Phase 5 Upgrade Level 4 (carried into v1.8.0): stream windowing/aggregation,
+# --- v1.7.0 Phase 5 Upgrade Level 4 (carried into v1.9.0): stream windowing/aggregation,
 # fraud-ring risk forecasting, model monitoring, incident timeline ---
 class WindowAggregateRequest(BaseModel):
     events: list[dict]
@@ -2118,7 +2142,7 @@ def incident_timeline_endpoint(
         raise HTTPException(422, "format must be json or markdown")
     return report
 
-# --- v1.8.0 Phase 5 Level 5 Final Advance Upgrade: unified control
+# --- v1.8.0 Phase 5 Level 5 Final (carried into v1.9.0): unified control
 # center, health score, final all-level simulation, executive report ---
 def _phase5_center(tenant: str) -> dict:
     return phase5_control_center(
@@ -2149,7 +2173,7 @@ def phase5_final_simulation_endpoint(seed: int = 42) -> dict:
     """Final simulation combining every Phase 5 level (isolated)."""
     result = final_phase5_simulation(seed=seed)
     store.audit_entry("system", "phase5_final_simulation",
-                      "phase-5-level-5-final",
+                      "frontend-upgrade",
                       f"{result['passed']}/{result['total']} checks")
     _publish("phase5_final_simulation",
              {"passed": result["passed"], "total": result["total"],

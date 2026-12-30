@@ -255,11 +255,11 @@ def test_backup_api_export_import():
 # --- Health / dashboard ---
 def test_health_security_section_and_dashboard_panel():
     health = client.get("/api/v1/health").json()
-    assert health["version"] == "1.8.0" and health["phase"] == "phase-5-level-5-final"
+    assert health["version"] == "1.9.0" and health["phase"] == "frontend-upgrade"
     sec = health["security"]
     assert sec["waf_enabled"] is True
     assert sec["field_encryption"]["mode"]
     assert sec["audit_chain"]["verified"] is True
     page = client.get("/").text
-    assert "v1.8.0" in page and "Enterprise security layers" in page
+    assert "v1.9.0" in page and "Enterprise security layers" in page
     assert "Verify audit chain" in page
