@@ -1,5 +1,23 @@
 # Changelog
 
+## v1.4.0 — 2026-12-30 (Phase 5 Upgrade 1)
+- Stream backpressure simulation: bounded in-process queue, pressure
+  levels (normal/elevated/critical), reject policy (never silent drop)
+  and drop-oldest policy (drops counted), burst-vs-consumer simulation
+- Dead-letter queue: poison/schema-violating records retry up to max
+  attempts, park with failure reason, analyst inspection + audited
+  replay with optional schema fix
+- Fraud ring visualization data: SVG-ready nodes/edges, deterministic
+  circular layout, transfer/shared-device/shared-IP edge types
+- Model A/B test simulation: champion vs challenger, stable hash
+  bucketing, synthetic outcomes, inconclusive on small samples,
+  auto_promoted always false (no real traffic split)
+- Alert correlation engine: same-account + same-type burst clusters,
+  correlation score, hypothesis, dedupe suggestion
+- Dashboard Phase 5 Upgrade 1 branding/panels,
+  docs/phase5-upgrade-1.md, SBOM regenerated
+- 163 tests; synthetic-data prototype, not PyPI-published
+
 ## v1.3.0 — 2026-12-30 (Phase 5)
 - Real-time streaming simulation: Kafka-like in-process broker with
   topics, partitions, offsets, consumer groups, poll/commit and lag

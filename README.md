@@ -58,6 +58,7 @@ BankShield AI watches that behaviour.
 | **Audit hash chain (v0.6)** | Every audit entry hash-linked to the previous; tamper/delete detection via verify endpoint |
 | **Backup/restore (v0.6)** | Checksummed JSON export/import, tampered backup refused, vault stays encrypted |
 | **Pentest checklist (v0.6)** | `docs/pentest-checklist.md` — authorized own-deployment testing only, automated in tests |
+| **Phase 5 Upgrade 1 (v1.4.0)** | Stream backpressure simulation (bounded queue, pressure levels, reject/drop-oldest), dead-letter queue with analyst replay, fraud ring visualization data (SVG-ready nodes/edges), model A/B test simulation (no real traffic, no auto-promotion), alert correlation engine (same-account + type-burst) — `docs/phase5-upgrade-1.md` |
 | **Phase 5 (v1.3.0)** | Real-time streaming simulation (Kafka-like in-process topics/partitions/offsets/consumer lag), fraud ring graph clustering, customer risk journey timeline, ML model registry simulation (champion/challenger, drift) — `docs/phase5.md` |
 | **Phase 4 Final (v1.2.0)** | End-to-end attack simulation suite (all phases, synthetic, in-process), executive summary dashboard (`/executive`), honest RBI/PCI-DSS/ISO 27001 compliance mapping (not certification), final docs index + demo script — `docs/index.md` |
 | **Analyst workflow (v1.1.0)** | Bulk alert actions with per-alert results, saved filters + queue summary, export scheduling simulation (checksum runs, nothing emailed), Hindi/English (Roman) dashboard toggle, accessibility (skip link, focus, aria-live) — `docs/analyst-workflow.md` |
@@ -281,7 +282,8 @@ config included.
 - [x] Analyst Workflow (v1.1.0) — bulk alert actions, saved filters,
       export scheduling simulation, Hindi/English dashboard toggle,
       accessibility improvements, 137 tests
-- [x] Phase 5 (v1.3.0) — streaming simulation, fraud rings, risk journey, ML registry
+- [x] Phase 5 Upgrade 1 (v1.4.0) — backpressure/dead-letter, ring visualization, A/B test, alert correlation, 163 tests
+- [x] Phase 5 (v1.3.0) — streaming simulation, fraud rings, risk journey, ML registry, 152 tests
 - [x] Phase 4 Final (v1.2.0) — end-to-end attack simulation suite,
       executive summary dashboard, honest compliance mapping
       (not certification), final docs index + demo script, 144 tests

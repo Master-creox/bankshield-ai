@@ -1,4 +1,4 @@
-"""BankShield AI — FastAPI core (v1.3.0, Phase 5).
+"""BankShield AI — FastAPI core (v1.4.0, Phase 5 Upgrade 1).
 
 Defensive prototype. Synthetic data only. No real bank system is
 connected, scanned or touched.
@@ -51,11 +51,13 @@ from .workflow import (CADENCES, EXPORT_FORMATS, alert_matches,
 from .final_suite import (EXECUTIVE_HTML, compliance_mapping,
                           executive_summary, run_attack_simulation_suite)
 from .phase5 import ModelRegistry, StreamBroker, fraud_rings, risk_journey
+from .phase5_upgrade import (BackpressureStream, ab_test_simulation,
+                             correlate_alerts, fraud_ring_visualization)
 from .adaptive import (PLAYBOOKS, AdaptiveThresholds, AttackerProfiler,
                        FederatedSimulation, PlaybookEngine,
                        assess_voice_approval, guard_chatbot_input)
 
-app = FastAPI(title="BankShield AI", version="1.3.0",
+app = FastAPI(title="BankShield AI", version="1.4.0",
               description="Real-time bank fraud firewall prototype — synthetic data only.")
 app.state.rate_limiter = TokenBucketLimiter(
     int(os.environ.get("BANKSHIELD_RATE_LIMIT_PER_MIN", "300")))
@@ -131,8 +133,10 @@ app.state.playbooks = playbook_engine
 
 stream_broker = StreamBroker()
 model_registry = ModelRegistry()
+backpressure_stream = BackpressureStream(capacity=100, policy="reject")
 app.state.stream_broker = stream_broker
 app.state.model_registry = model_registry
+app.state.backpressure_stream = backpressure_stream
 
 cipher = FieldCipher()
 mfa = MfaService()
@@ -304,8 +308,8 @@ def _security_status_uncached() -> dict:
 
 @app.get("/api/v1/health")
 def health() -> dict:
-    return {"status": "ok", "service": "bankshield-ai", "version": "1.3.0",
-            "phase": "phase-5",
+    return {"status": "ok", "service": "bankshield-ai", "version": "1.4.0",
+            "phase": "phase-5-upgrade-1",
             "api_stability": "v1 frozen; additive changes only",
             "config": validate_config(),
             "multi_tenant": True, "default_tenant": DEFAULT_TENANT,
@@ -338,7 +342,7 @@ def ready() -> dict:
               "database": bool(database_config()),
               "audit_chain": store.verify_audit_chain().get("valid", True)}
     return {"ready": all(checks.values()), "checks": checks,
-            "version": "1.3.0", "phase": "phase-5", "data": "synthetic only"}
+            "version": "1.4.0", "phase": "phase-5-upgrade-1", "data": "synthetic only"}
 
 
 @app.get("/api/v1/config/validate")
@@ -512,6 +516,15 @@ def list_alerts(status: str | None = None, priority: str | None = None,
                         priority=priority, severity=severity,
                         assignee=assignee,
                         account_contains=account_contains, limit=limit)
+
+
+@app.get("/api/v1/alerts/correlation",
+         dependencies=[Depends(require_role("viewer"))])
+def alerts_correlation(window_minutes: int = 60,
+                       x_tenant_id: str | None = Header(default=None)) -> dict:
+    tenant = tenant_of(x_tenant_id)
+    return {"tenant_id": tenant, **correlate_alerts(
+        store.alerts(tenant_id=tenant, limit=500), window_minutes)}
 
 
 @app.get("/api/v1/alerts/{alert_id}", dependencies=[Depends(require_role("viewer"))])
@@ -732,7 +745,7 @@ def webhook_status() -> dict:
 @app.post("/api/v1/webhooks/test", dependencies=[Depends(require_role("admin"))])
 def webhook_test() -> dict:
     result = webhooks.send_with_retry("webhook_test",
-                           {"service": "bankshield-ai", "version": "1.3.0",
+                           {"service": "bankshield-ai", "version": "1.4.0",
                             "data": "synthetic only"})
     store.record_webhook("webhook_test", result)
     if result.get("dead_letter"):
@@ -1201,7 +1214,7 @@ class PlaybookDecision(BaseModel):
 
 @app.get("/api/v1/adaptive/status", dependencies=[Depends(require_role("viewer"))])
 def adaptive_status() -> dict:
-    return {"phase": "phase-5", "version": "1.3.0",
+    return {"phase": "phase-5-upgrade-1", "version": "1.4.0",
             "attackers": attacker_profiler.summary(),
             "thresholds": adaptive_thresholds.all_thresholds(),
             "federated": federated.status(),
@@ -1551,7 +1564,7 @@ def run_export_schedule(schedule_id: int, actor: str = "analyst",
                                    next_run(schedule["cadence"]), actor)
 
 
-# --- Phase 4 Final suite (carried into v1.3.0): simulation suite, executive summary,
+# --- Phase 4 Final suite (carried into v1.4.0): simulation suite, executive summary,
 # honest compliance mapping (mapping only, never certification) ---
 @app.get("/api/v1/simulation/suite",
          dependencies=[Depends(require_role("viewer"))])
@@ -1589,7 +1602,7 @@ def executive_page() -> str:
     return EXECUTIVE_HTML
 
 
-# --- v1.3.0 Phase 5: streaming simulation, fraud rings,
+# --- Phase 5 (v1.3.0, carried into v1.4.0): streaming simulation, fraud rings,
 # customer risk journey, ML model registry simulation ---
 class StreamPublish(BaseModel):
     topic: str = Field(default="transactions", min_length=1, max_length=80)
@@ -1681,3 +1694,91 @@ def model_drift(name: str, current_f1: float = 0.90) -> dict:
     if result is None:
         raise HTTPException(404, "champion model not found")
     return result
+
+
+# --- v1.4.0 Phase 5 Upgrade 1: stream backpressure + dead-letter,
+# fraud-ring visualization data, model A/B test, alert correlation ---
+class BackpressurePublish(BaseModel):
+    key: str = Field(default="ACC-1001", max_length=120)
+    payload: dict = {}
+
+class ABTestRequest(BaseModel):
+    sample_size: int = Field(default=400, ge=10, le=10000)
+    challenger_traffic: float = Field(default=0.2, gt=0, lt=1)
+    seed: int = 42
+
+@app.get("/api/v1/stream/backpressure/status",
+         dependencies=[Depends(require_role("viewer"))])
+def backpressure_status() -> dict:
+    return backpressure_stream.status()
+
+@app.post("/api/v1/stream/backpressure/publish",
+          dependencies=[Depends(require_role("analyst"))])
+def backpressure_publish(body: BackpressurePublish) -> dict:
+    return backpressure_stream.publish(body.key, body.payload)
+
+@app.post("/api/v1/stream/backpressure/process",
+          dependencies=[Depends(require_role("analyst"))])
+def backpressure_process(max_records: int = 50) -> dict:
+    return backpressure_stream.process(max(1, min(max_records, 1000)))
+
+@app.post("/api/v1/stream/backpressure/simulate",
+          dependencies=[Depends(require_role("analyst"))])
+def backpressure_simulate(count: int = 120, consumer_rate: int = 40,
+                          poison_every: int = 17) -> dict:
+    result = backpressure_stream.simulate(count, consumer_rate,
+                                          poison_every)
+    _publish("backpressure_simulation",
+             {"published": result["published"],
+              "rejected": result["rejected_backpressure"],
+              "dead_lettered": result["dead_lettered_total"]})
+    store.audit_entry("system", "backpressure_simulation",
+                      "phase-5-upgrade-1",
+                      f"published {result['published']} synthetic, "
+                      f"rejected {result['rejected_backpressure']}, "
+                      f"dlq {result['dead_lettered_total']}")
+    return result
+
+@app.get("/api/v1/stream/dead-letter",
+         dependencies=[Depends(require_role("viewer"))])
+def stream_dead_letter(limit: int = 50) -> dict:
+    return backpressure_stream.dead_letters(max(1, min(limit, 500)))
+
+@app.post("/api/v1/stream/dead-letter/replay",
+          dependencies=[Depends(require_role("analyst"))])
+def stream_dead_letter_replay(fix_poison: bool = True,
+                              actor: str = "analyst") -> dict:
+    result = backpressure_stream.replay_dead_letters(fix_poison)
+    store.audit_entry(actor, "dead_letter_replay", "phase-5-upgrade-1",
+                      f"replayed {result['replayed']} synthetic")
+    _publish("dead_letter_replay", {"replayed": result["replayed"]})
+    return result
+
+@app.get("/api/v1/graph/fraud-rings/visualization",
+         dependencies=[Depends(require_role("viewer"))])
+def graph_fraud_ring_visualization(
+        min_size: int = 3,
+        x_tenant_id: str | None = Header(default=None)) -> dict:
+    tenant = tenant_of(x_tenant_id)
+    return {"tenant_id": tenant, **fraud_ring_visualization(
+        engine_for(tenant).graph, max(2, min(min_size, 50)))}
+
+@app.post("/api/v1/models/{name}/ab-test",
+          dependencies=[Depends(require_role("analyst"))])
+def model_ab_test(name: str, body: ABTestRequest) -> dict:
+    try:
+        result = ab_test_simulation(model_registry, name,
+                                    body.sample_size,
+                                    body.challenger_traffic, body.seed)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    if result is None:
+        raise HTTPException(
+            404, "champion/challenger pair not found for model")
+    store.audit_entry("system", "model_ab_test", f"model:{name}",
+                      f"sample {result['sample_size']} synthetic, "
+                      f"winner {result['winner']}")
+    _publish("model_ab_test", {"model": name,
+                               "winner": result["winner"]})
+    return result
+

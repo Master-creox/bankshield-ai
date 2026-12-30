@@ -49,7 +49,7 @@ def test_sse_stream_once_returns_history_snapshot():
 
 def test_health_reports_phase2():
     h = client.get("/api/v1/health").json()
-    assert h["version"] == "1.3.0" and h["phase"] == "phase-5"
+    assert h["version"] == "1.4.0" and h["phase"] == "phase-5-upgrade-1"
     assert h["velocity_backend"] in ("sqlite", "memory", "redis")
     assert "webhook" in h
 
@@ -133,7 +133,7 @@ def test_webhook_status_and_test_endpoints():
 # --- dashboard analyst actions ---------------------------------------------
 def test_dashboard_has_live_feed_and_alert_actions():
     html = client.get("/").text
-    assert "v1.3.0" in html and "EventSource" in html
+    assert "v1.4.0" in html and "EventSource" in html
     assert "alertAction" in html and "confirm_fraud" in html
     assert "exportIncident" in html and "Live event feed" in html
 
@@ -165,7 +165,7 @@ def test_incident_report_json_and_markdown():
     r = client.get("/api/v1/incident/report.json")
     assert r.status_code == 200
     report = r.json()
-    assert report["version"] == "1.3.0"
+    assert report["version"] == "1.4.0"
     assert "synthetic" in report["data"]
     assert "summary" in report and "recommended_actions" in report
     md = client.get("/api/v1/incident/report.md")

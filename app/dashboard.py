@@ -1,4 +1,4 @@
-"""Black-gold SOC dashboard v1.3.0 Phase 5 (server-rendered, no external assets).
+"""Black-gold SOC dashboard v1.4.0 Phase 5 Upgrade 1 (server-rendered, no external assets).
 
 Charts from /api/v1/stats/series — no CDN, no tracking. Phase 2: SSE live
 feed, analyst alert actions wired to the API, incident export, webhook status.
@@ -7,7 +7,7 @@ feed, analyst alert actions wired to the API, incident export, webhook status.
 DASHBOARD_HTML = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BankShield AI — SOC Dashboard v1.3.0</title>
+<title>BankShield AI — SOC Dashboard v1.4.0</title>
 <style>
   body{background:#0a0a0c;color:#f5eeda;font-family:system-ui,Segoe UI,Roboto,sans-serif;margin:0;padding:24px}
   h1{color:#e8b93e;margin:0 0 4px} .sub{color:#b8ab8a;margin-bottom:20px}
@@ -41,7 +41,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 <a class="skip" href="#alerts-heading" data-i18n="skip_to_alerts">Skip to alert queue</a>
 <div role="group" aria-label="Language / Bhasha" style="text-align:right"><span data-i18n="language">Language</span>: <button class="small ghost" onclick="setLang('en')" aria-label="English">EN</button><button class="small ghost" onclick="setLang('hi')" aria-label="Hindi (Roman)">HI</button></div>
 <main aria-label="BankShield SOC dashboard">
-<h1>🛡️ BankShield AI <span style="font-size:16px;color:#b8ab8a">v1.3.0 · Phase 5 · Analyst Workflow · Streaming · Fraud Rings · ML Registry</span></h1>
+<h1>🛡️ BankShield AI <span style="font-size:16px;color:#b8ab8a">v1.4.0 · Phase 5 Upgrade 1 · Analyst Workflow · Backpressure · Dead-Letter · Ring Visualization · A/B Test · Alert Correlation</span></h1>
 <div class="sub" data-i18n="subtitle">Real-time bank fraud firewall — defensive prototype · synthetic data only · paisa jaane se pehle transaction roko</div>
 <div class="cards" id="cards"></div>
 <div class="grid">
@@ -53,6 +53,11 @@ DASHBOARD_HTML = """<!DOCTYPE html>
   <div class="panel"><h3>Phase 5 · Real-time streaming simulation</h3><div class="note">Kafka-like in-process topics, partitions, offsets, consumer-group lag. Simulation only — no real Kafka cluster. API: /api/v1/stream/status · /simulate</div></div>
   <div class="panel"><h3>Phase 5 · Fraud ring detection</h3><div class="note">Graph clustering over transfers + shared device/IP. Review signal, not proof. API: /api/v1/graph/fraud-rings</div></div>
   <div class="panel"><h3>Phase 5 · ML model registry</h3><div class="note">Champion/challenger versions, synthetic metrics, drift check. No real bank training data. API: /api/v1/models/registry</div></div>
+</div>
+<div class="grid">
+  <div class="panel"><h3>Phase 5 Upgrade 1 · Stream backpressure + dead-letter</h3><div class="note">Bounded queue, pressure levels, reject/drop-oldest policy, poison records retry then dead-letter queue with analyst replay. Simulation only. API: /api/v1/stream/backpressure/status · /api/v1/stream/dead-letter</div></div>
+  <div class="panel"><h3>Phase 5 Upgrade 1 · Fraud ring visualization</h3><div class="note">SVG-ready nodes/edges with deterministic layout: transfers, shared device/IP. Review signal, not proof. API: /api/v1/graph/fraud-rings/visualization</div></div>
+  <div class="panel"><h3>Phase 5 Upgrade 1 · Model A/B test + alert correlation</h3><div class="note">Champion vs challenger synthetic A/B (no real traffic split, no auto-promotion) and same-account / type-burst alert correlation for SOC triage. API: /api/v1/models/{name}/ab-test · /api/v1/alerts/correlation</div></div>
 </div>
 <button onclick="runDemo()" data-i18n="run_demo">▶ Run 1,113-transaction attack simulation</button>
 <button class="ghost" onclick="runScenarios()">▶ Run AI-attack scenarios</button>

@@ -1,4 +1,4 @@
-"""Phase 4 Final suite, carried into Phase 5 (v1.3.0): end-to-end attack simulation suite,
+"""Phase 4 Final suite, carried into Phase 5 Upgrade 1 (v1.4.0): end-to-end attack simulation suite,
 executive summary and honest compliance mapping.
 
 Everything here runs on synthetic data inside this process. No real
@@ -19,8 +19,8 @@ from .engine import RiskEngine, TxnEvent
 from .generator import corporate_profile, retail_profile, run_all_scenarios, run_demo
 from .waf import inspect as waf_inspect
 
-VERSION = "1.3.0"
-PHASE = "phase-5"
+VERSION = "1.4.0"
+PHASE = "phase-5-upgrade-1"
 HONEST_SCOPE = ("Synthetic-data defensive prototype. Simulations run "
                 "in-process only; no real bank, customer or network "
                 "is touched. Not production banking software.")
@@ -170,7 +170,7 @@ def executive_summary(stats: dict, queue: dict, audit: dict,
     suite = suite or run_attack_simulation_suite()
     return {
         "version": VERSION, "phase": PHASE,
-        "headline": ("BankShield AI Phase 5 — defensive bank fraud "
+        "headline": ("BankShield AI Phase 5 Upgrade 1 — defensive bank fraud "
                      "firewall prototype, synthetic data only"),
         "simulation": {"passed": suite["passed"], "total": suite["total"],
                        "all_passed": suite["all_passed"],
@@ -189,13 +189,13 @@ def executive_summary(stats: dict, queue: dict, audit: dict,
 EXECUTIVE_HTML = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BankShield AI — Executive Summary v1.3.0</title>
+<title>BankShield AI — Executive Summary v1.4.0</title>
 <style>body{background:#0a0a0c;color:#eee;font-family:system-ui,sans-serif;
 margin:0;padding:24px}h1{color:#e8b64c}.card{background:#141419;
 border:1px solid #3a3220;border-radius:12px;padding:16px;margin:12px 0}
 .big{font-size:32px;color:#e8b64c;font-weight:700}.note{color:#b8ab8a}
 a{color:#e8b64c}</style></head><body>
-<h1>BankShield AI v1.3.0 — Phase 5</h1>
+<h1>BankShield AI v1.4.0 — Phase 5 Upgrade 1</h1>
 <p class="note">Executive summary · synthetic data only · defensive
 prototype, not production banking software. Compliance mapping is not
 certification.</p>

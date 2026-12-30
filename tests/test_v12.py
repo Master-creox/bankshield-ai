@@ -1,4 +1,4 @@
-"""v1.2.0 Phase 4 Final tests (carried into v1.3.0): simulation suite, executive summary,
+"""v1.2.0 Phase 4 Final tests (carried into v1.4.0): simulation suite, executive summary,
 honest compliance mapping, docs index, demo script."""
 from pathlib import Path
 
@@ -14,9 +14,9 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def test_version_phase_final():
     h = client.get("/api/v1/health").json()
-    assert h["version"] == "1.3.0" and h["phase"] == "phase-5"
+    assert h["version"] == "1.4.0" and h["phase"] == "phase-5-upgrade-1"
     info = client.get("/api/v1/release/info").json()
-    assert info["version"] == "1.3.0"
+    assert info["version"] == "1.4.0"
     assert info["package"]["published_to_pypi"] is False
     assert "docs/index.md" in info["docs"]
 
@@ -58,16 +58,16 @@ def test_executive_summary_and_page():
     assert summary["compliance"]["certified"] is False
     r = client.get("/api/v1/executive/summary")
     assert r.status_code == 200, r.text
-    assert r.json()["version"] == "1.3.0"
+    assert r.json()["version"] == "1.4.0"
     page = client.get("/executive")
     assert page.status_code == 200
-    assert "Executive" in page.text and "v1.3.0" in page.text
+    assert "Executive" in page.text and "v1.4.0" in page.text
     assert "not" in page.text.lower() and "certification" in page.text.lower()
 
 
 def test_dashboard_phase4_final():
     page = client.get("/").text
-    assert "v1.3.0" in page and "Phase 5" in page
+    assert "v1.4.0" in page and "Phase 5" in page
 
 
 def test_docs_index_demo_script_release_notes():
