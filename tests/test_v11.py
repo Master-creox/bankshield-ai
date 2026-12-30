@@ -1,4 +1,4 @@
-"""v1.1.0 analyst workflow tests: bulk actions, saved filters,
+"""v1.2.0 analyst workflow tests: bulk actions, saved filters,
 export scheduling simulation, i18n, accessibility."""
 import uuid
 
@@ -32,7 +32,7 @@ def make_alerts(headers, n=3):
 
 def test_version_phase():
     h = client.get("/api/v1/health").json()
-    assert h["version"] == "1.1.0" and h["phase"] == "analyst-workflow"
+    assert h["version"] == "1.2.0" and h["phase"] == "phase-4-final"
     assert h["prototype"] is True and h["data"] == "synthetic only"
 
 
@@ -177,7 +177,7 @@ def test_i18n_labels_en_hi():
 
 def test_dashboard_accessibility_and_i18n_toggle():
     page = client.get("/").text
-    assert "v1.1.0" in page and "Analyst Workflow" in page
+    assert "v1.2.0" in page and "Analyst Workflow" in page
     assert 'class="skip"' in page and "Skip to alert queue" in page
     assert 'aria-live="polite"' in page and ":focus-visible" in page
     assert "prefers-reduced-motion" in page

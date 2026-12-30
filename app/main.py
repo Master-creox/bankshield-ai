@@ -1,4 +1,4 @@
-"""BankShield AI — FastAPI core (v1.1.0, analyst workflow upgrade).
+"""BankShield AI — FastAPI core (v1.2.0, Phase 4 Final upgrade).
 
 Defensive prototype. Synthetic data only. No real bank system is
 connected, scanned or touched.
@@ -48,11 +48,13 @@ from .hardening import (RELEASE_MANIFEST, TTLCache, body_size_middleware,
 from .workflow import (CADENCES, EXPORT_FORMATS, alert_matches,
                        clean_criteria, labels as i18n_labels, next_run,
                        simulate_export)
+from .final_suite import (EXECUTIVE_HTML, compliance_mapping,
+                          executive_summary, run_attack_simulation_suite)
 from .adaptive import (PLAYBOOKS, AdaptiveThresholds, AttackerProfiler,
                        FederatedSimulation, PlaybookEngine,
                        assess_voice_approval, guard_chatbot_input)
 
-app = FastAPI(title="BankShield AI", version="1.1.0",
+app = FastAPI(title="BankShield AI", version="1.2.0",
               description="Real-time bank fraud firewall prototype — synthetic data only.")
 app.state.rate_limiter = TokenBucketLimiter(
     int(os.environ.get("BANKSHIELD_RATE_LIMIT_PER_MIN", "300")))
@@ -296,8 +298,8 @@ def _security_status_uncached() -> dict:
 
 @app.get("/api/v1/health")
 def health() -> dict:
-    return {"status": "ok", "service": "bankshield-ai", "version": "1.1.0",
-            "phase": "analyst-workflow",
+    return {"status": "ok", "service": "bankshield-ai", "version": "1.2.0",
+            "phase": "phase-4-final",
             "api_stability": "v1 frozen; additive changes only",
             "config": validate_config(),
             "multi_tenant": True, "default_tenant": DEFAULT_TENANT,
@@ -330,7 +332,7 @@ def ready() -> dict:
               "database": bool(database_config()),
               "audit_chain": store.verify_audit_chain().get("valid", True)}
     return {"ready": all(checks.values()), "checks": checks,
-            "version": "1.1.0", "phase": "analyst-workflow", "data": "synthetic only"}
+            "version": "1.2.0", "phase": "phase-4-final", "data": "synthetic only"}
 
 
 @app.get("/api/v1/config/validate")
@@ -724,7 +726,7 @@ def webhook_status() -> dict:
 @app.post("/api/v1/webhooks/test", dependencies=[Depends(require_role("admin"))])
 def webhook_test() -> dict:
     result = webhooks.send_with_retry("webhook_test",
-                           {"service": "bankshield-ai", "version": "1.1.0",
+                           {"service": "bankshield-ai", "version": "1.2.0",
                             "data": "synthetic only"})
     store.record_webhook("webhook_test", result)
     if result.get("dead_letter"):
@@ -1193,7 +1195,7 @@ class PlaybookDecision(BaseModel):
 
 @app.get("/api/v1/adaptive/status", dependencies=[Depends(require_role("viewer"))])
 def adaptive_status() -> dict:
-    return {"phase": "analyst-workflow", "version": "1.1.0",
+    return {"phase": "phase-4-final", "version": "1.2.0",
             "attackers": attacker_profiler.summary(),
             "thresholds": adaptive_thresholds.all_thresholds(),
             "federated": federated.status(),
@@ -1377,7 +1379,7 @@ def reject_playbook_run(run_id: str, body: PlaybookDecision) -> dict:
     return run
 
 
-# --- v1.1.0 analyst workflow: bulk actions, saved filters,
+# --- v1.2.0 analyst workflow: bulk actions, saved filters,
 #     export scheduling simulation, i18n labels ---
 class BulkAlertAction(BaseModel):
     alert_ids: list[int] = Field(min_length=1, max_length=100)
@@ -1541,3 +1543,41 @@ def run_export_schedule(schedule_id: int, actor: str = "analyst",
                              store.recent_decisions(100, tenant))
     return store.record_export_run(schedule, result,
                                    next_run(schedule["cadence"]), actor)
+
+
+# --- v1.2.0 Phase 4 Final: simulation suite, executive summary,
+# honest compliance mapping (mapping only, never certification) ---
+@app.get("/api/v1/simulation/suite",
+         dependencies=[Depends(require_role("viewer"))])
+def simulation_suite() -> dict:
+    """End-to-end defensive attack simulation across all phases.
+
+    Synthetic, in-process only — no real system is touched.
+    """
+    result = run_attack_simulation_suite()
+    _publish("simulation_suite", {"passed": result["passed"],
+                                  "total": result["total"],
+                                  "all_passed": result["all_passed"]})
+    store.audit_entry("system", "simulation_suite_run", "phase-4-final",
+                      f"passed {result['passed']}/{result['total']} synthetic")
+    return result
+
+
+@app.get("/api/v1/executive/summary",
+         dependencies=[Depends(require_role("viewer"))])
+def executive_summary_endpoint(
+        x_tenant_id: str | None = Header(default=None)) -> dict:
+    tenant = tenant_of(x_tenant_id)
+    return executive_summary(store.stats(tenant), store.queue_summary(tenant),
+                             store.verify_audit_chain())
+
+
+@app.get("/api/v1/compliance/mapping",
+         dependencies=[Depends(require_role("viewer"))])
+def compliance_mapping_endpoint() -> dict:
+    return compliance_mapping()
+
+
+@app.get("/executive", response_class=HTMLResponse)
+def executive_page() -> str:
+    return EXECUTIVE_HTML

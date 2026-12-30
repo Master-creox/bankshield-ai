@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.2.0 — 2026-12-30 (Phase 4 Final Upgrade)
+- End-to-end attack simulation suite (GET /api/v1/simulation/suite,
+  python final_demo.py): all phases in one defensive synthetic run,
+  17/17 checks, SHA-256 checksum, audited + live-feed event
+- Executive summary dashboard (/executive +
+  GET /api/v1/executive/summary)
+- Honest compliance mapping (GET /api/v1/compliance/mapping,
+  docs/compliance-mapping.md): RBI/PCI-DSS/ISO 27001 themes,
+  certified=false — mapping only, not certification
+- Final docs index (docs/index.md) + demo script (docs/demo-script.md)
+- Dashboard v1.2.0 Phase 4 Final branding, SBOM regenerated
+- 144 tests; synthetic-data prototype, not PyPI-published
+
 ## v1.1.0 — 2026-12-30 (Analyst Workflow Upgrade)
 - Bulk alert actions: up to 100 alerts, tenant-scoped, deduped,
   per-alert results (partial failure never silent), audited

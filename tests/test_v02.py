@@ -197,5 +197,5 @@ def test_stats_series_for_charts():
 
 def test_dashboard_v02_charts():
     page = client.get("/").text
-    assert "v1.1.0" in page and "Score distribution" in page
+    assert "v1.2.0" in page and "Score distribution" in page
     assert "Mule-graph suspects" in page and "AI-attack scenarios" in page
