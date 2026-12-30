@@ -1,4 +1,4 @@
-"""v1.6.0 Phase 5 Upgrade Level 3 tests (carried into v1.9.0): schema registry simulation,
+"""v1.6.0 Phase 5 Upgrade Level 3 tests (carried into v2.0.0): schema registry simulation,
 fraud-ring temporal evolution, fairness audit, shift handover."""
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -19,11 +19,11 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def test_version_phase5_upgrade_level3():
     h = client.get("/api/v1/health").json()
-    assert h["version"] == "1.9.0"
-    assert h["phase"] == "frontend-upgrade"
+    assert h["version"] == "2.0.0"
+    assert h["phase"] == "professional-frontend-8-layers"
     info = client.get("/api/v1/release/info").json()
-    assert info["version"] == "1.9.0"
-    assert info["release"] == "Frontend Upgrade"
+    assert info["version"] == "2.0.0"
+    assert info["release"] == "Professional Frontend Upgrade — 8 Layers"
     assert "docs/phase5-upgrade-level-3.md" in info["docs"]
     assert info["package"]["published_to_pypi"] is False
 
@@ -279,7 +279,7 @@ def test_shift_handover_api_json_and_markdown():
 
 def test_dashboard_and_notes_level3():
     page = client.get("/").text
-    assert "v1.9.0" in page and "Phase 5 Upgrade Level 3" in page
+    assert "v2.0.0" in page and "Phase 5 Upgrade Level 3" in page
     assert "Schema registry" in page and "Fairness audit" in page
     assert "shift handover" in page.lower()
     notes = (ROOT / "RELEASE_NOTES_v1.6.0.md").read_text()

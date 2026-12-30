@@ -14,16 +14,16 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def test_health_and_frontend_config():
     h = client.get("/api/v1/health").json()
-    assert h["version"] == "1.9.0"
-    assert h["phase"] == "frontend-upgrade"
+    assert h["version"] == "2.0.0"
+    assert h["phase"] == "professional-frontend-8-layers"
     cfg = client.get("/api/v1/frontend/config").json()
-    assert cfg["version"] == "1.9.0"
+    assert cfg["version"] == "2.0.0"
     assert cfg["theme"]["name"] == "purple-blue-golden"
     assert cfg["theme"]["purple"] == "#7c3aed"
     assert cfg["theme"]["blue"] == "#2563eb"
     assert cfg["theme"]["gold"] == "#f2c14e"
     assert cfg["layout"]["responsive"] is True
-    assert cfg["layout"]["breakpoints_px"] == [640, 900]
+    assert cfg["layout"]["breakpoints_px"] == [640, 900, 1180]
     assert cfg["external_assets"] is False
     assert cfg["data"] == "synthetic only" and cfg["prototype"] is True
     for panel in ("live_charts", "fraud_ring_graph",
@@ -33,7 +33,7 @@ def test_health_and_frontend_config():
 
 def test_dashboard_purple_blue_gold_theme():
     page = client.get("/").text
-    assert "v1.9.0" in page and "Frontend Upgrade" in page
+    assert "v2.0.0" in page and "Frontend Upgrade" in page
     assert "Purple + Blue + Golden" in page
     for colour in ("#7c3aed", "#2563eb", "#f2c14e", "#38bdf8"):
         assert colour in page

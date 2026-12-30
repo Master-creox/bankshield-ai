@@ -1,4 +1,4 @@
-"""Phase 5 Level 5 Final (v1.8.0, carried into v1.9.0): unified Phase 5
+"""Phase 5 Level 5 Final (v1.8.0, carried into v2.0.0): unified Phase 5
 control center, stream+graph+model health score, final simulation
 combining every Phase 5 level, and executive Phase 5 report.
 
@@ -29,9 +29,9 @@ from .phase5_level3 import (SchemaRegistry, fairness_audit,
 from .phase5_level4 import (WindowStream, fraud_ring_forecast,
                             incident_timeline, model_monitoring)
 
-VERSION = "1.9.0"
-PHASE = "frontend-upgrade"
-RELEASE = "Frontend Upgrade"
+VERSION = "2.0.0"
+PHASE = "professional-frontend-8-layers"
+RELEASE = "Professional Frontend Upgrade — 8 Layers"
 
 LEVELS = [
     {"level": "Phase 5 (v1.3.0)",
@@ -665,7 +665,7 @@ def _executive_markdown(report: dict) -> str:
     h = report["health"]
     sim = report["final_simulation"]
     lines = [
-        "# BankShield AI — Executive Phase 5 Report (v1.9.0)",
+        "# BankShield AI — Executive Phase 5 Report (v2.0.0)",
         "",
         f"- Release: {report['release']}",
         f"- Tenant: {report['tenant_id']} · Generated: "

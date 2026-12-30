@@ -1,4 +1,4 @@
-# BankShield AI — Documentation Index (v1.9.0, Frontend Upgrade)
+# BankShield AI — Documentation Index (v2.0.0, Professional Frontend Upgrade — 8 Layers)
 
 Defensive bank fraud firewall **prototype, synthetic data only**.
 Not production banking software. No compliance certification is claimed.
@@ -18,7 +18,8 @@ Not production banking software. No compliance certification is claimed.
 - [Performance](performance.md)
 
 ## Features by phase
-- [Frontend](frontend.md) — purple-blue-golden responsive SOC UI, live charts, ring graph, model panels
+- [Frontend 8 Layers](frontend-8-layers.md) — futuristic 4D purple-blue-golden SOC UI in 8 layers
+- [Frontend](frontend.md) — frontend summary
 - [Phase 5 Level 5 Final](phase5-level-5-final.md) — unified control center, health score, final all-level simulation, executive Phase 5 report
 - [Phase 5 Upgrade Level 4](phase5-upgrade-level-4.md) — stream windowing, ring risk forecast, model monitoring, incident timeline
 - [Phase 5 Upgrade Level 3](phase5-upgrade-level-3.md) — schema registry, ring evolution, fairness audit, shift handover

@@ -1,5 +1,32 @@
 # Changelog
 
+## v2.0.0 — 2026-12-30 (Professional Frontend Upgrade — 8 Layers)
+- Futuristic 4D purple + blue + golden SOC frontend rebuilt in
+  8 professional layers, still server-rendered with no external
+  assets, no CDN, no tracking
+- Layer 1 design system/tokens (app/frontend.py manifest with
+  colour/typography/spacing/radius/elevation/breakpoints) and
+  Layer 2 layout/navigation (sticky glass topbar, desktop
+  side-rail for all 8 layers, tenant/API-key, EN/HI Roman toggle)
+- Layer 3 KPI/overview with live queue context; Layer 4 live
+  charts/feed (health ring, canvas charts + bar fallback, SSE)
+- Layer 5 alert queue/cases (search, priority filter, bulk
+  actions, saved filters, cases, alert correlation panel)
+- Layer 6 fraud graph/rings (perspective SVG graph, evolution +
+  forecast context; review signal, not proof)
+- Layer 7 model monitoring/explainability (F1/PSI/latency/error
+  panels, SHAP-like contribution waterfall, no auto-retrain)
+- Layer 8 executive/compliance/accessibility polish (executive
+  summary, honest compliance mapping not certification, incident
+  exports, skip link/focus/aria-live/reduced-motion)
+- 4D depth: layered glassmorphism, animated aurora gradients and
+  glow, pointer tilt/parallax cards, depth shadows, perspective
+  graph; motion disabled under prefers-reduced-motion
+- GET /api/v1/frontend/config now returns tokens + 8-layer
+  catalogue + depth contract; docs/frontend-8-layers.md, SBOM
+  regenerated
+- 244 tests; synthetic-data prototype, not PyPI-published
+
 ## v1.9.0 — 2026-12-30 (Frontend Upgrade)
 - Modern purple + blue + golden SOC frontend: rich gradients with
   golden accents across dashboard, charts, tables and graph

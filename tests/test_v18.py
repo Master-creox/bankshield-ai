@@ -29,11 +29,11 @@ def _center_parts():
 
 def test_version_phase5_level5_final():
     h = client.get("/api/v1/health").json()
-    assert h["version"] == "1.9.0"
-    assert h["phase"] == "frontend-upgrade"
+    assert h["version"] == "2.0.0"
+    assert h["phase"] == "professional-frontend-8-layers"
     info = client.get("/api/v1/release/info").json()
-    assert info["version"] == "1.9.0"
-    assert info["release"] == "Frontend Upgrade"
+    assert info["version"] == "2.0.0"
+    assert info["release"] == "Professional Frontend Upgrade — 8 Layers"
     assert "docs/phase5-level-5-final.md" in info["docs"]
     assert info["package"]["published_to_pypi"] is False
 
@@ -102,8 +102,8 @@ def test_health_score_components_clamped():
 # --- control center --------------------------------------------------------
 def test_control_center_aggregates_all_levels():
     center = control_center(*_center_parts())
-    assert center["version"] == "1.9.0"
-    assert center["phase"] == "frontend-upgrade"
+    assert center["version"] == "2.0.0"
+    assert center["phase"] == "professional-frontend-8-layers"
     assert center["read_only"] is True
     assert center["levels"] == LEVELS and len(LEVELS) == 6
     for section in ("stream", "graph", "model", "operations",
@@ -122,7 +122,7 @@ def test_control_center_api_and_health_api():
     r = client.get("/api/v1/phase5/control-center")
     assert r.status_code == 200
     body = r.json()
-    assert body["release"] == "Frontend Upgrade"
+    assert body["release"] == "Professional Frontend Upgrade — 8 Layers"
     assert 0 <= body["health"]["score"] <= 100
     r = client.get("/api/v1/phase5/health")
     assert r.status_code == 200
@@ -173,7 +173,7 @@ def test_final_simulation_api():
 # --- executive report ------------------------------------------------------
 def test_executive_report_json_and_markdown():
     report = executive_phase5_report(*_center_parts())
-    assert report["version"] == "1.9.0"
+    assert report["version"] == "2.0.0"
     assert report["final_simulation"]["passed"] == 20
     assert report["final_simulation"]["all_passed"] is True
     assert report["health"]["score"] >= 0
@@ -206,7 +206,7 @@ def test_executive_report_api_formats():
 # --- dashboard / docs / notes ----------------------------------------------
 def test_dashboard_and_notes_level5_final():
     page = client.get("/").text
-    assert "v1.9.0" in page
+    assert "v2.0.0" in page
     assert "Phase 5 Level 5 Final" in page
     assert "Unified control center" in page
     assert "Health score" in page

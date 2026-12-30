@@ -1,4 +1,4 @@
-"""Phase 5 Upgrade Level 4 (v1.7.0, carried into v1.9.0): stream windowing/aggregation
+"""Phase 5 Upgrade Level 4 (v1.7.0, carried into v2.0.0): stream windowing/aggregation
 simulation, fraud-ring risk forecasting, model monitoring dashboard
 data, and incident timeline reconstruction.
 
