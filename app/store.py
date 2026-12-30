@@ -76,6 +76,23 @@ class Store:
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 event_type TEXT, attempts INTEGER, status INTEGER,
                 error TEXT, ts TEXT);
+            CREATE TABLE IF NOT EXISTS saved_filters(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                tenant_id TEXT, owner TEXT, name TEXT, criteria_json TEXT,
+                created_ts TEXT, updated_ts TEXT,
+                UNIQUE(tenant_id, owner, name));
+            CREATE TABLE IF NOT EXISTS export_schedules(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                tenant_id TEXT, owner TEXT, name TEXT, format TEXT,
+                cadence TEXT, criteria_json TEXT,
+                enabled INTEGER DEFAULT 1,
+                next_run_ts TEXT, last_run_ts TEXT, created_ts TEXT);
+            CREATE TABLE IF NOT EXISTS export_runs(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                schedule_id INTEGER, tenant_id TEXT, format TEXT,
+                alert_count INTEGER, decision_count INTEGER,
+                checksum_sha256 TEXT, simulation INTEGER DEFAULT 1,
+                delivered INTEGER DEFAULT 0, ts TEXT);
             """
         )
         # v0.2 alert-workflow columns (migration-safe for existing DBs)
@@ -175,16 +192,163 @@ class Store:
             self.db.commit()
 
     def alerts(self, status: str | None = None,
-               tenant_id: str | None = None) -> list[dict]:
+               tenant_id: str | None = None,
+               priority: str | None = None, severity: str | None = None,
+               assignee: str | None = None,
+               account_contains: str | None = None,
+               limit: int = 100) -> list[dict]:
         q = "SELECT * FROM alerts WHERE 1=1"
         args_list: list = []
-        if status:
-            q += " AND status=?"; args_list.append(status)
-        if tenant_id:
-            q += " AND tenant_id=?"; args_list.append(tenant_id)
-        args = tuple(args_list)
-        q += " ORDER BY id DESC LIMIT 100"
-        return [dict(r) for r in self.db.execute(q, args)]
+        for col, val in (("status", status), ("tenant_id", tenant_id),
+                         ("priority", priority), ("severity", severity),
+                         ("assignee", assignee)):
+            if val:
+                q += f" AND {col}=?"; args_list.append(val)
+        if account_contains:
+            q += " AND account_id LIKE ?"
+            args_list.append(f"%{account_contains}%")
+        q += " ORDER BY id DESC LIMIT ?"
+        args_list.append(max(1, min(int(limit), 500)))
+        rows = [dict(r) for r in self.db.execute(q, tuple(args_list))]
+        now = self._now()
+        for r in rows:
+            r["sla_breached"] = bool(r.get("sla_due")
+                                     and r["status"] == "OPEN"
+                                     and r["sla_due"] < now)
+        return rows
+
+    # --- v1.1 analyst workflow: saved filters + export schedules ---
+    def save_filter(self, tenant_id: str, owner: str, name: str,
+                    criteria: dict) -> dict:
+        with self._lock:
+            self.db.execute(
+                "INSERT INTO saved_filters(tenant_id,owner,name,criteria_json,"
+                "created_ts,updated_ts) VALUES(?,?,?,?,?,?) "
+                "ON CONFLICT(tenant_id,owner,name) DO UPDATE SET "
+                "criteria_json=excluded.criteria_json,"
+                "updated_ts=excluded.updated_ts",
+                (tenant_id, owner, name, json.dumps(criteria),
+                 self._now(), self._now()))
+            self._audit(owner, "save_filter", f"filter:{name}", tenant_id)
+            self.db.commit()
+        return self.saved_filters(tenant_id, owner)[-1]
+
+    def saved_filters(self, tenant_id: str,
+                      owner: str | None = None) -> list[dict]:
+        q = "SELECT * FROM saved_filters WHERE tenant_id=?"
+        args: list = [tenant_id]
+        if owner:
+            q += " AND owner=?"; args.append(owner)
+        out = []
+        for r in self.db.execute(q + " ORDER BY id", tuple(args)):
+            d = dict(r); d["criteria"] = json.loads(d.pop("criteria_json"))
+            out.append(d)
+        return out
+
+    def saved_filter(self, filter_id: int, tenant_id: str) -> dict | None:
+        row = self.db.execute(
+            "SELECT * FROM saved_filters WHERE id=? AND tenant_id=?",
+            (filter_id, tenant_id)).fetchone()
+        if row is None:
+            return None
+        d = dict(row); d["criteria"] = json.loads(d.pop("criteria_json"))
+        return d
+
+    def delete_filter(self, filter_id: int, tenant_id: str,
+                      actor: str) -> bool:
+        with self._lock:
+            cur = self.db.execute(
+                "DELETE FROM saved_filters WHERE id=? AND tenant_id=?",
+                (filter_id, tenant_id))
+            if cur.rowcount:
+                self._audit(actor, "delete_filter",
+                            f"filter:{filter_id}", tenant_id)
+            self.db.commit()
+            return bool(cur.rowcount)
+
+    def create_export_schedule(self, tenant_id: str, owner: str, name: str,
+                               fmt: str, cadence: str, criteria: dict,
+                               next_run_ts: str) -> dict:
+        with self._lock:
+            cur = self.db.execute(
+                "INSERT INTO export_schedules(tenant_id,owner,name,format,"
+                "cadence,criteria_json,next_run_ts,created_ts) "
+                "VALUES(?,?,?,?,?,?,?,?)",
+                (tenant_id, owner, name, fmt, cadence, json.dumps(criteria),
+                 next_run_ts, self._now()))
+            sid = cur.lastrowid
+            self._audit(owner, "create_export_schedule",
+                        f"schedule:{sid}", f"{fmt}/{cadence} simulation")
+            self.db.commit()
+        return self.export_schedule(sid, tenant_id)
+
+    def export_schedules(self, tenant_id: str) -> list[dict]:
+        out = []
+        for r in self.db.execute(
+                "SELECT * FROM export_schedules WHERE tenant_id=? ORDER BY id",
+                (tenant_id,)):
+            d = dict(r)
+            d["criteria"] = json.loads(d.pop("criteria_json"))
+            d["enabled"] = bool(d["enabled"]); d["simulation"] = True
+            out.append(d)
+        return out
+
+    def export_schedule(self, schedule_id: int,
+                        tenant_id: str) -> dict | None:
+        row = self.db.execute(
+            "SELECT * FROM export_schedules WHERE id=? AND tenant_id=?",
+            (schedule_id, tenant_id)).fetchone()
+        if row is None:
+            return None
+        d = dict(row); d["criteria"] = json.loads(d.pop("criteria_json"))
+        d["enabled"] = bool(d["enabled"]); d["simulation"] = True
+        return d
+
+    def record_export_run(self, schedule: dict, result: dict,
+                          next_run_ts: str, actor: str) -> dict:
+        with self._lock:
+            cur = self.db.execute(
+                "INSERT INTO export_runs(schedule_id,tenant_id,format,"
+                "alert_count,decision_count,checksum_sha256,ts) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (schedule["id"], schedule["tenant_id"], schedule["format"],
+                 result["alert_count"], result["decision_count"],
+                 result["checksum_sha256"], self._now()))
+            self.db.execute(
+                "UPDATE export_schedules SET last_run_ts=?,next_run_ts=? "
+                "WHERE id=?", (self._now(), next_run_ts, schedule["id"]))
+            self._audit(actor, "export_schedule_run_simulated",
+                        f"schedule:{schedule['id']}",
+                        result["checksum_sha256"][:16])
+            self.db.commit()
+            run_id = cur.lastrowid
+        return {"run_id": run_id, **result, "next_run_ts": next_run_ts}
+
+    def export_runs(self, tenant_id: str, limit: int = 20) -> list[dict]:
+        out = []
+        for r in self.db.execute(
+                "SELECT * FROM export_runs WHERE tenant_id=? "
+                "ORDER BY id DESC LIMIT ?", (tenant_id, limit)):
+            d = dict(r)
+            d["simulation"] = bool(d["simulation"])
+            d["delivered"] = bool(d["delivered"])
+            out.append(d)
+        return out
+
+    def queue_summary(self, tenant_id: str) -> dict:
+        rows = self.alerts(tenant_id=tenant_id, limit=500)
+        def count(pred):
+            return sum(1 for r in rows if pred(r))
+        return {"tenant_id": tenant_id, "total_alerts": len(rows),
+                "open": count(lambda r: r["status"] == "OPEN"),
+                "p1_open": count(lambda r: r["status"] == "OPEN"
+                                 and r.get("priority") == "P1"),
+                "unassigned_open": count(lambda r: r["status"] == "OPEN"
+                                         and not r.get("assignee")),
+                "sla_breached_open": count(lambda r: r["sla_breached"]),
+                "by_status": {s: count(lambda r, s=s: r["status"] == s)
+                              for s in sorted({r["status"] for r in rows})},
+                "data": "synthetic only"}
 
     TERMINAL = {"RELEASED", "CONFIRMED_FRAUD", "FROZEN"}
 

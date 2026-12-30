@@ -58,6 +58,7 @@ BankShield AI watches that behaviour.
 | **Audit hash chain (v0.6)** | Every audit entry hash-linked to the previous; tamper/delete detection via verify endpoint |
 | **Backup/restore (v0.6)** | Checksummed JSON export/import, tampered backup refused, vault stays encrypted |
 | **Pentest checklist (v0.6)** | `docs/pentest-checklist.md` — authorized own-deployment testing only, automated in tests |
+| **Analyst workflow (v1.1.0)** | Bulk alert actions with per-alert results, saved filters + queue summary, export scheduling simulation (checksum runs, nothing emailed), Hindi/English (Roman) dashboard toggle, accessibility (skip link, focus, aria-live) — `docs/analyst-workflow.md` |
 | **Stable hardening (Phase 4 Upgrade v1.0.0)** | Body-size cap (413), safe request IDs, numeric input bounds, production-readiness security review, release manifest, gzip + health cache, SBOM + dependency audit, migration guide — stable `/api/v1`, still a synthetic-data prototype, not PyPI-published yet |
 | **Adaptive AI defence (Phase 4 v0.9)** | Attacker behaviour profiling (hashed fingerprints, tactic classification), adaptive per-tenant/channel thresholds, deepfake/voice-approval risk simulation, banking-chatbot prompt-injection guard, privacy-preserving federated-learning simulation, graph risk propagation, response playbooks with analyst approval, red-team simulation scenarios |
 | **Phase 1+2 Final (v0.8)** | Rule v4.0.0 tuning, false-positive guardrails, explainability report, rule versioning endpoint, SSE resume/replay, webhook retry + dead-letter, incident completeness, dashboard reconnect |
@@ -103,7 +104,7 @@ python -m venv .venv
 # Dashboard: http://localhost:8000/   API docs: http://localhost:8000/docs
 ```
 
-Run tests (127 tests):
+Run tests (137 tests):
 
 ```bash
 .venv/bin/python -m pytest -q
@@ -275,6 +276,9 @@ config included.
       review fixes, performance tuning, SBOM/dependency audit, migration
       guide, final package metadata (PyPI publish pending owner approval),
       127 tests
+- [x] Analyst Workflow (v1.1.0) — bulk alert actions, saved filters,
+      export scheduling simulation, Hindi/English dashboard toggle,
+      accessibility improvements, 137 tests
 - [ ] Phase 5 — Live demo deploy verification + hardening
 
 ## Limitations (honest list)

@@ -1,5 +1,21 @@
 # Changelog
 
+## v1.1.0 — 2026-12-30 (Analyst Workflow Upgrade)
+- Bulk alert actions: up to 100 alerts, tenant-scoped, deduped,
+  per-alert results (partial failure never silent), audited
+- Saved filters per analyst (status/priority/severity/assignee/
+  account search/SLA-breached), apply/delete, tenant isolation;
+  alert list filters + sla_breached flag; queue-summary endpoint
+- Export scheduling simulation: hourly/daily/weekly schedules,
+  simulated runs with counts + SHA-256 checksum, next-run advance;
+  nothing emailed/uploaded, delivered always false
+- Hindi/English dashboard toggle (Roman Hindi labels,
+  GET /api/v1/i18n/labels)
+- Accessibility: skip link, focus-visible, aria labels/live regions,
+  table scopes, reduced-motion support
+- Dashboard workflow panels (filters, schedules, bulk select)
+- 137 tests; synthetic-data prototype, not PyPI-published
+
 ## v1.0.0 — 2026-12-30 (Phase 4 Upgrade: Stable)
 - Stable-release hardening: request body-size cap (256 KiB default,
   413 beyond, BANKSHIELD_MAX_BODY_BYTES), safe X-Request-Id

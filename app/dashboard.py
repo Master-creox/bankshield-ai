@@ -1,4 +1,4 @@
-"""Black-gold SOC dashboard v1.0.0 stable (Phase 4 Upgrade) (server-rendered, no external assets).
+"""Black-gold SOC dashboard v1.1.0 analyst workflow (server-rendered, no external assets).
 
 Charts from /api/v1/stats/series — no CDN, no tracking. Phase 2: SSE live
 feed, analyst alert actions wired to the API, incident export, webhook status.
@@ -7,7 +7,7 @@ feed, analyst alert actions wired to the API, incident export, webhook status.
 DASHBOARD_HTML = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BankShield AI — SOC Dashboard v0.9</title>
+<title>BankShield AI — SOC Dashboard v1.1.0</title>
 <style>
   body{background:#0a0a0c;color:#f5eeda;font-family:system-ui,Segoe UI,Roboto,sans-serif;margin:0;padding:24px}
   h1{color:#e8b93e;margin:0 0 4px} .sub{color:#b8ab8a;margin-bottom:20px}
@@ -32,16 +32,24 @@ DASHBOARD_HTML = """<!DOCTYPE html>
   #feed{max-height:260px;overflow:auto;font-size:13px}
   #feed div{padding:6px 0;border-bottom:1px solid #ffffff14}
   .live{color:#7dd87d;font-weight:700}
+  :focus-visible{outline:3px solid #7dd87d;outline-offset:2px}
+  .skip{position:absolute;left:-9999px;top:0;background:#e8b93e;color:#111;padding:10px 16px;font-weight:700}
+  .skip:focus{left:12px;top:12px;z-index:10}
+  select{background:#0a0a0c;color:#f5eeda;border:1px solid #e8b93e55;border-radius:8px;padding:10px}
+  @media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
 </style></head><body>
-<h1>🛡️ BankShield AI <span style="font-size:16px;color:#b8ab8a">v1.0.0 · Phase 4 Upgrade Stable</span></h1>
-<div class="sub">Real-time bank fraud firewall — defensive prototype · synthetic data only · paisa jaane se pehle transaction roko</div>
+<a class="skip" href="#alerts-heading" data-i18n="skip_to_alerts">Skip to alert queue</a>
+<div role="group" aria-label="Language / Bhasha" style="text-align:right"><span data-i18n="language">Language</span>: <button class="small ghost" onclick="setLang('en')" aria-label="English">EN</button><button class="small ghost" onclick="setLang('hi')" aria-label="Hindi (Roman)">HI</button></div>
+<main aria-label="BankShield SOC dashboard">
+<h1>🛡️ BankShield AI <span style="font-size:16px;color:#b8ab8a">v1.1.0 · Analyst Workflow</span></h1>
+<div class="sub" data-i18n="subtitle">Real-time bank fraud firewall — defensive prototype · synthetic data only · paisa jaane se pehle transaction roko</div>
 <div class="cards" id="cards"></div>
 <div class="grid">
-  <div class="panel"><h3>Score distribution</h3><div id="hist"></div></div>
-  <div class="panel"><h3>Top signals</h3><div id="signals"></div></div>
+  <div class="panel"><h3 data-i18n="score_distribution">Score distribution</h3><div id="hist"></div></div>
+  <div class="panel"><h3 data-i18n="top_signals">Top signals</h3><div id="signals"></div></div>
   <div class="panel"><h3>Mule-graph suspects</h3><div id="mules"></div></div>
 </div>
-<button onclick="runDemo()">▶ Run 1,113-transaction attack simulation</button>
+<button onclick="runDemo()" data-i18n="run_demo">▶ Run 1,113-transaction attack simulation</button>
 <button class="ghost" onclick="runScenarios()">▶ Run AI-attack scenarios</button>
 <button class="ghost" onclick="exportIncident('json')">⬇ Incident JSON</button>
 <button class="ghost" onclick="exportIncident('md')">⬇ Incident Markdown</button>
@@ -52,7 +60,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 <div class="grid" style="margin-top:20px">
   <div class="panel"><h3>Cases (linked alerts)</h3><div id="cases" class="note">Loading…</div></div>
   <div class="panel"><h3>Threat intel + feedback weights</h3><div id="intel" class="note">Loading…</div></div>
-  <div class="panel"><h3>Live event feed <span class="live" id="livestate">● connecting…</span></h3><div id="feed"></div></div>
+  <div class="panel"><h3>Live event feed <span class="live" id="livestate">● connecting…</span></h3><div id="feed" aria-live="polite" aria-label="Live event feed"></div></div>
   <div class="panel"><h3>Webhook notifications</h3><div id="webhook" class="note">Checking…</div></div>
 </div>
 <div class="grid">
@@ -69,11 +77,29 @@ DASHBOARD_HTML = """<!DOCTYPE html>
   <div class="panel"><h3>Attacker behaviour profiles</h3><div id="attackers" class="note">Loading…</div></div>
   <div class="panel"><h3>Response playbooks (analyst approval)</h3><div id="playbooks" class="note">Loading…</div></div>
 </div>
-<h3 style="color:#e8b93e">Analyst alert queue</h3>
-<table><thead><tr><th>ID</th><th>Priority</th><th>Severity</th><th>Account</th><th>Status</th><th>Assignee</th><th>Actions</th></tr></thead>
+<div class="grid">
+  <div class="panel"><h3 data-i18n="saved_filters">Saved filters</h3>
+  <div id="filters" class="note">Loading…</div>
+  <input id="filtername" placeholder="Filter name" aria-label="Filter name" size="16">
+  <select id="filterstatus" aria-label="Filter status"><option value="">Any status</option><option>OPEN</option><option>RELEASED</option><option>CONFIRMED_FRAUD</option><option>FROZEN</option></select>
+  <button class="small ghost" onclick="saveFilter()" data-i18n="save_filter">Save filter</button></div>
+  <div class="panel"><h3 data-i18n="export_schedules">Export schedules (simulation)</h3>
+  <div id="schedules" class="note">Loading…</div>
+  <input id="schedname" placeholder="Schedule name" aria-label="Schedule name" size="16">
+  <select id="schedcadence" aria-label="Export cadence"><option>hourly</option><option selected>daily</option><option>weekly</option></select>
+  <button class="small ghost" onclick="createSchedule()" data-i18n="schedule_export">Schedule export</button>
+  <div class="note">Simulation only — nothing is emailed or uploaded.</div></div>
+</div>
+<h3 id="alerts-heading" tabindex="-1" style="color:#e8b93e" data-i18n="alert_queue">Analyst alert queue</h3>
+<div role="group" aria-label="Bulk alert actions">
+<label><input type="checkbox" id="selectall" onchange="toggleAll(this)"> <span data-i18n="select_all">Select all alerts</span></label>
+<select id="bulkaction" aria-label="Bulk action"><option value="assign">assign</option><option value="escalate">escalate</option><option value="release">release</option><option value="confirm_fraud">confirm fraud</option><option value="freeze">freeze</option></select>
+<button class="small" onclick="bulkAction()" data-i18n="bulk_action">Bulk action on selected alerts</button>
+<span id="bulkresult" role="status" aria-live="polite"></span></div>
+<table aria-label="Analyst alert queue"><thead><tr><th scope="col">Select</th><th scope="col">ID</th><th>Priority</th><th>Severity</th><th>Account</th><th>Status</th><th>Assignee</th><th>Actions</th></tr></thead>
 <tbody id="alerts"></tbody></table>
 <pre id="demo" style="display:none"></pre>
-<h3 style="color:#e8b93e">Recent decisions</h3>
+<h3 style="color:#e8b93e" data-i18n="recent_decisions">Recent decisions</h3>
 <table><thead><tr><th>Transaction</th><th>Account</th><th>Amount (₹)</th><th>Score</th><th>Decision</th><th>Top signal</th></tr></thead>
 <tbody id="rows"></tbody></table>
 <div class="note">Prototype only: all data is synthetic, no real bank system is connected.
@@ -135,14 +161,14 @@ async function refreshAlerts(){
     const a=await (await fetch('/api/v1/alerts',{headers:headers()})).json();
     if(!Array.isArray(a)) throw new Error('auth');
     document.getElementById('alerts').innerHTML=a.slice(0,15).map(x=>
-      `<tr><td>${x.id}</td><td>${x.priority||'P2'}</td><td>${x.severity}</td>`+
+      `<tr><td><input type="checkbox" class="alertcheck" value="${x.id}" aria-label="Select alert ${x.id}"></td><td>${x.id}</td><td>${x.priority||'P2'}</td><td>${x.severity}</td>`+
       `<td>${x.account_id}</td><td>${x.status}</td><td>${x.assignee||'—'}</td>`+
       `<td>${['assign','escalate','release','confirm_fraud','freeze'].map(act=>
         `<button class="small ghost" onclick="alertAction(${x.id},'${act}')">${act.replace('_',' ')}</button>`).join('')}</td></tr>`).join('')
-      || '<tr><td colspan="7">No alerts yet — run the simulation.</td></tr>';
+      || '<tr><td colspan="8">No alerts yet — run the simulation.</td></tr>';
   }catch(e){
     document.getElementById('alerts').innerHTML=
-      '<tr><td colspan="7">Enter API key to load the alert queue.</td></tr>';
+      '<tr><td colspan="8">Enter API key to load the alert queue.</td></tr>';
   }
 }
 async function refreshWebhook(){
@@ -178,7 +204,7 @@ function connectFeed(){
     src.close(); setTimeout(connectFeed,feedRetryMs);
     feedRetryMs=Math.min(feedRetryMs*2,30000);};
   src.addEventListener('replay_gap',()=>{refresh();});
-  ['transaction_scored','login_scored','alert_action','demo_run','webhook_test','case_created','case_action','case_alert_linked','threat_intel_imported','feedback_reset','waf_block','chatbot_guard_block','playbook_run_created','playbook_run_approved','federated_simulate','adaptive_threshold_feedback','mfa_challenge','mfa_verified','vault_store','backup_imported'].forEach(t=>{
+  ['transaction_scored','login_scored','alert_action','demo_run','webhook_test','case_created','case_action','case_alert_linked','threat_intel_imported','feedback_reset','waf_block','chatbot_guard_block','bulk_alert_action','playbook_run_created','playbook_run_approved','federated_simulate','adaptive_threshold_feedback','mfa_challenge','mfa_verified','vault_store','backup_imported'].forEach(t=>{
     src.addEventListener(t,ev=>{
       const e=JSON.parse(ev.data); if(e.id) lastEventId=Math.max(lastEventId,e.id);
       const div=document.createElement('div');
@@ -277,7 +303,64 @@ async function federatedSim(){
   const el=document.getElementById('demo'); el.style.display='block';
   el.textContent=JSON.stringify(await r.json(),null,2); refresh();
 }
-refresh=async function(){ await _refresh(); refreshAlerts(); refreshWebhook(); refreshPhase2(); refreshPhase3(); refreshSecurity(); refreshAdaptive(); };
+async function setLang(lang){
+  document.documentElement.lang = lang==='hi' ? 'hi-Latn' : 'en';
+  try{ const r=await (await fetch('/api/v1/i18n/labels?lang='+lang)).json();
+    document.querySelectorAll('[data-i18n]').forEach(el=>{
+      const v=r.labels[el.dataset.i18n]; if(v) el.textContent=v;});
+  }catch(e){}
+}
+function toggleAll(box){document.querySelectorAll('.alertcheck').forEach(c=>c.checked=box.checked);}
+async function bulkAction(){
+  const ids=[...document.querySelectorAll('.alertcheck:checked')].map(c=>Number(c.value));
+  const out=document.getElementById('bulkresult');
+  if(!ids.length){out.textContent='No alerts selected.';return;}
+  const r=await fetch('/api/v1/alerts/bulk-action',{method:'POST',
+    headers:{'Content-Type':'application/json',...headers()},
+    body:JSON.stringify({alert_ids:ids,action:document.getElementById('bulkaction').value,
+      actor:'dashboard-analyst',assignee:'dashboard-analyst'})});
+  const j=await r.json();
+  out.textContent = j.succeeded!==undefined ? `Bulk: ${j.succeeded} ok, ${j.failed} failed` : JSON.stringify(j);
+  refresh();
+}
+async function refreshWorkflow(){
+  try{
+    const f=await (await fetch('/api/v1/filters',{headers:headers()})).json();
+    document.getElementById('filters').innerHTML = Array.isArray(f)&&f.length
+      ? f.map(x=>`#${x.id} ${x.name} · ${JSON.stringify(x.criteria)} <button class="small ghost" onclick="applyFilter(${x.id})">Apply</button>`).join('<br>')
+      : 'No saved filters yet.';
+    const s=await (await fetch('/api/v1/exports/schedules',{headers:headers()})).json();
+    document.getElementById('schedules').innerHTML = (s.schedules||[]).length
+      ? s.schedules.map(x=>`#${x.id} ${x.name} · ${x.format}/${x.cadence} · next ${x.next_run_ts} <button class="small ghost" onclick="runSchedule(${x.id})">Run now (sim)</button>`).join('<br>')
+      : 'No export schedules yet (simulation).';
+  }catch(e){document.getElementById('filters').textContent='Enter API key to load workflow.';}
+}
+async function saveFilter(){
+  const name=document.getElementById('filtername').value||'My filter';
+  const status=document.getElementById('filterstatus').value;
+  await fetch('/api/v1/filters',{method:'POST',headers:{'Content-Type':'application/json',...headers()},
+    body:JSON.stringify({name:name,owner:'dashboard-analyst',criteria:status?{status:status}:{}})});
+  refreshWorkflow();
+}
+async function applyFilter(id){
+  const r=await fetch('/api/v1/filters/'+id+'/apply',{headers:headers()});
+  const el=document.getElementById('demo'); el.style.display='block';
+  el.textContent=JSON.stringify(await r.json(),null,2);
+}
+async function createSchedule(){
+  const name=document.getElementById('schedname').value||'Daily incident export';
+  await fetch('/api/v1/exports/schedules',{method:'POST',headers:{'Content-Type':'application/json',...headers()},
+    body:JSON.stringify({name:name,owner:'dashboard-analyst',format:'json',
+      cadence:document.getElementById('schedcadence').value,criteria:{status:'OPEN'}})});
+  refreshWorkflow();
+}
+async function runSchedule(id){
+  const r=await fetch('/api/v1/exports/schedules/'+id+'/run',{method:'POST',headers:headers()});
+  const el=document.getElementById('demo'); el.style.display='block';
+  el.textContent=JSON.stringify(await r.json(),null,2); refreshWorkflow();
+}
+refresh=async function(){ await _refresh(); refreshAlerts(); refreshWebhook(); refreshPhase2(); refreshPhase3(); refreshSecurity(); refreshAdaptive(); refreshWorkflow(); };
 refresh(); setInterval(refresh, 10000); connectFeed();
+</main>
 </script></body></html>
 """

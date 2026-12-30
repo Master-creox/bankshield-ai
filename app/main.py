@@ -1,4 +1,4 @@
-"""BankShield AI — FastAPI core (v1.0.0 stable, Phase 4 Upgrade).
+"""BankShield AI — FastAPI core (v1.1.0, analyst workflow upgrade).
 
 Defensive prototype. Synthetic data only. No real bank system is
 connected, scanned or touched.
@@ -45,11 +45,14 @@ from .config import validate_config
 from fastapi.middleware.gzip import GZipMiddleware
 from .hardening import (RELEASE_MANIFEST, TTLCache, body_size_middleware,
                         production_readiness, safe_request_id)
+from .workflow import (CADENCES, EXPORT_FORMATS, alert_matches,
+                       clean_criteria, labels as i18n_labels, next_run,
+                       simulate_export)
 from .adaptive import (PLAYBOOKS, AdaptiveThresholds, AttackerProfiler,
                        FederatedSimulation, PlaybookEngine,
                        assess_voice_approval, guard_chatbot_input)
 
-app = FastAPI(title="BankShield AI", version="1.0.0",
+app = FastAPI(title="BankShield AI", version="1.1.0",
               description="Real-time bank fraud firewall prototype — synthetic data only.")
 app.state.rate_limiter = TokenBucketLimiter(
     int(os.environ.get("BANKSHIELD_RATE_LIMIT_PER_MIN", "300")))
@@ -293,8 +296,8 @@ def _security_status_uncached() -> dict:
 
 @app.get("/api/v1/health")
 def health() -> dict:
-    return {"status": "ok", "service": "bankshield-ai", "version": "1.0.0",
-            "phase": "4-upgrade",
+    return {"status": "ok", "service": "bankshield-ai", "version": "1.1.0",
+            "phase": "analyst-workflow",
             "api_stability": "v1 frozen; additive changes only",
             "config": validate_config(),
             "multi_tenant": True, "default_tenant": DEFAULT_TENANT,
@@ -327,7 +330,7 @@ def ready() -> dict:
               "database": bool(database_config()),
               "audit_chain": store.verify_audit_chain().get("valid", True)}
     return {"ready": all(checks.values()), "checks": checks,
-            "version": "1.0.0", "phase": "4-upgrade", "data": "synthetic only"}
+            "version": "1.1.0", "phase": "analyst-workflow", "data": "synthetic only"}
 
 
 @app.get("/api/v1/config/validate")
@@ -493,9 +496,14 @@ def verify_maker_checker(check: MakerCheckerCheck) -> dict:
 
 
 @app.get("/api/v1/alerts", dependencies=[Depends(require_role("viewer"))])
-def list_alerts(status: str | None = None,
+def list_alerts(status: str | None = None, priority: str | None = None,
+                severity: str | None = None, assignee: str | None = None,
+                account_contains: str | None = None, limit: int = 100,
                 x_tenant_id: str | None = Header(default=None)) -> list:
-    return store.alerts(status, tenant_of(x_tenant_id) if x_tenant_id else None)
+    return store.alerts(status, tenant_of(x_tenant_id) if x_tenant_id else None,
+                        priority=priority, severity=severity,
+                        assignee=assignee,
+                        account_contains=account_contains, limit=limit)
 
 
 @app.get("/api/v1/alerts/{alert_id}", dependencies=[Depends(require_role("viewer"))])
@@ -716,7 +724,7 @@ def webhook_status() -> dict:
 @app.post("/api/v1/webhooks/test", dependencies=[Depends(require_role("admin"))])
 def webhook_test() -> dict:
     result = webhooks.send_with_retry("webhook_test",
-                           {"service": "bankshield-ai", "version": "1.0.0",
+                           {"service": "bankshield-ai", "version": "1.1.0",
                             "data": "synthetic only"})
     store.record_webhook("webhook_test", result)
     if result.get("dead_letter"):
@@ -1185,7 +1193,7 @@ class PlaybookDecision(BaseModel):
 
 @app.get("/api/v1/adaptive/status", dependencies=[Depends(require_role("viewer"))])
 def adaptive_status() -> dict:
-    return {"phase": "4-upgrade", "version": "1.0.0",
+    return {"phase": "analyst-workflow", "version": "1.1.0",
             "attackers": attacker_profiler.summary(),
             "thresholds": adaptive_thresholds.all_thresholds(),
             "federated": federated.status(),
@@ -1367,3 +1375,169 @@ def reject_playbook_run(run_id: str, body: PlaybookDecision) -> dict:
     _publish("playbook_run_rejected", {"run_id": run_id,
                                        "playbook": run["playbook"]})
     return run
+
+
+# --- v1.1.0 analyst workflow: bulk actions, saved filters,
+#     export scheduling simulation, i18n labels ---
+class BulkAlertAction(BaseModel):
+    alert_ids: list[int] = Field(min_length=1, max_length=100)
+    action: str
+    actor: str = "analyst"
+    assignee: str | None = None
+    note: str | None = None
+
+
+class SavedFilterCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    owner: str = "analyst"
+    criteria: dict = {}
+
+
+class ExportScheduleCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    owner: str = "analyst"
+    format: str = "json"
+    cadence: str = "daily"
+    criteria: dict = {}
+
+
+@app.get("/api/v1/i18n/labels")
+def i18n(lang: str = "en") -> dict:
+    try:
+        return i18n_labels(lang)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@app.get("/api/v1/analyst/queue-summary",
+         dependencies=[Depends(require_role("viewer"))])
+def queue_summary(x_tenant_id: str | None = Header(default=None)) -> dict:
+    return store.queue_summary(tenant_of(x_tenant_id))
+
+
+@app.post("/api/v1/alerts/bulk-action",
+          dependencies=[Depends(require_role("analyst"))])
+def bulk_alert_action(body: BulkAlertAction,
+                      x_tenant_id: str | None = Header(default=None)) -> dict:
+    """Apply one action to many alerts; per-alert results, never a
+    silent partial failure. Tenant-scoped, each action audited."""
+    if body.action not in ("release", "confirm_fraud", "freeze",
+                           "assign", "escalate", "note"):
+        raise HTTPException(422, "unknown alert action")
+    tenant = tenant_of(x_tenant_id)
+    results, succeeded = [], 0
+    for alert_id in dict.fromkeys(body.alert_ids):  # dedupe, keep order
+        try:
+            updated = store.alert_action(
+                alert_id, body.action, body.actor,
+                assignee=body.assignee, note=body.note, tenant_id=tenant)
+        except ValueError as exc:
+            results.append({"alert_id": alert_id, "ok": False,
+                            "error": str(exc)})
+            continue
+        if updated is None:
+            results.append({"alert_id": alert_id, "ok": False,
+                            "error": "alert not found for tenant"})
+            continue
+        succeeded += 1
+        results.append({"alert_id": alert_id, "ok": True,
+                        "status": updated["status"]})
+        if body.action in ("confirm_fraud", "release"):
+            store.apply_feedback(alert_id, body.action, body.actor)
+    store.audit_entry(body.actor, "bulk_alert_action",
+                      f"alerts:{len(results)}",
+                      f"{body.action} ok={succeeded}")
+    _publish("bulk_alert_action",
+             {"action": body.action, "actor": body.actor,
+              "succeeded": succeeded, "total": len(results)},
+             webhook=body.action in ("confirm_fraud", "freeze"))
+    return {"action": body.action, "tenant_id": tenant,
+            "succeeded": succeeded, "failed": len(results) - succeeded,
+            "results": results, "data": "synthetic only"}
+
+
+@app.get("/api/v1/filters", dependencies=[Depends(require_role("viewer"))])
+def list_filters(owner: str | None = None,
+                 x_tenant_id: str | None = Header(default=None)) -> list:
+    return store.saved_filters(tenant_of(x_tenant_id), owner)
+
+
+@app.post("/api/v1/filters", dependencies=[Depends(require_role("analyst"))])
+def create_filter(body: SavedFilterCreate,
+                  x_tenant_id: str | None = Header(default=None)) -> dict:
+    try:
+        criteria = clean_criteria(body.criteria)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    return store.save_filter(tenant_of(x_tenant_id), body.owner,
+                             body.name.strip(), criteria)
+
+
+@app.get("/api/v1/filters/{filter_id}/apply",
+         dependencies=[Depends(require_role("viewer"))])
+def apply_filter(filter_id: int,
+                 x_tenant_id: str | None = Header(default=None)) -> dict:
+    tenant = tenant_of(x_tenant_id)
+    saved = store.saved_filter(filter_id, tenant)
+    if saved is None:
+        raise HTTPException(404, "filter not found for tenant")
+    now = datetime.now(timezone.utc).isoformat()
+    matched = [a for a in store.alerts(tenant_id=tenant, limit=500)
+               if alert_matches(a, saved["criteria"], now)]
+    return {"filter": saved, "count": len(matched), "alerts": matched}
+
+
+@app.delete("/api/v1/filters/{filter_id}",
+            dependencies=[Depends(require_role("analyst"))])
+def delete_filter(filter_id: int, actor: str = "analyst",
+                  x_tenant_id: str | None = Header(default=None)) -> dict:
+    if not store.delete_filter(filter_id, tenant_of(x_tenant_id), actor):
+        raise HTTPException(404, "filter not found for tenant")
+    return {"deleted": filter_id}
+
+
+@app.get("/api/v1/exports/schedules",
+         dependencies=[Depends(require_role("viewer"))])
+def list_export_schedules(
+        x_tenant_id: str | None = Header(default=None)) -> dict:
+    tenant = tenant_of(x_tenant_id)
+    return {"schedules": store.export_schedules(tenant),
+            "runs": store.export_runs(tenant),
+            "simulation": True,
+            "note": "scheduled exports are simulated — nothing is "
+                    "emailed or uploaded; synthetic data only"}
+
+
+@app.post("/api/v1/exports/schedules",
+          dependencies=[Depends(require_role("analyst"))])
+def create_export_schedule(
+        body: ExportScheduleCreate,
+        x_tenant_id: str | None = Header(default=None)) -> dict:
+    if body.format not in EXPORT_FORMATS:
+        raise HTTPException(422, f"format must be one of {EXPORT_FORMATS}")
+    if body.cadence not in CADENCES:
+        raise HTTPException(422, f"cadence must be one of {sorted(CADENCES)}")
+    try:
+        criteria = clean_criteria(body.criteria)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    return store.create_export_schedule(
+        tenant_of(x_tenant_id), body.owner, body.name.strip(), body.format,
+        body.cadence, criteria, next_run(body.cadence))
+
+
+@app.post("/api/v1/exports/schedules/{schedule_id}/run",
+          dependencies=[Depends(require_role("analyst"))])
+def run_export_schedule(schedule_id: int, actor: str = "analyst",
+                        x_tenant_id: str | None = Header(default=None)) -> dict:
+    tenant = tenant_of(x_tenant_id)
+    schedule = store.export_schedule(schedule_id, tenant)
+    if schedule is None:
+        raise HTTPException(404, "schedule not found for tenant")
+    now = datetime.now(timezone.utc).isoformat()
+    matched = [a for a in store.alerts(tenant_id=tenant, limit=500)
+               if alert_matches(a, schedule["criteria"], now)]
+    result = simulate_export(schedule, matched,
+                             store.recent_decisions(100, tenant))
+    return store.record_export_run(schedule, result,
+                                   next_run(schedule["cadence"]), actor)

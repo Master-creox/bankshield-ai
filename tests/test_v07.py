@@ -9,7 +9,7 @@ client = TestClient(app)
 
 def test_health_ready_config():
     h=client.get("/api/v1/health").json()
-    assert h["version"]=="1.0.0" and h["phase"]=="4-upgrade"
+    assert h["version"]=="1.1.0" and h["phase"]=="analyst-workflow"
     assert "v1 frozen" in h["api_stability"] and "config" in h
     r=client.get("/api/v1/ready"); assert r.status_code==200 and "checks" in r.json()
     c=client.get("/api/v1/config/validate").json(); assert "valid" in c and "secrets_configured" in c
@@ -35,12 +35,12 @@ def test_config_validation_catches_bad_values():
 
 def test_cli_version_and_config(capsys):
     assert cli_main(["version"])==0
-    assert "1.0.0" in capsys.readouterr().out
+    assert "1.1.0" in capsys.readouterr().out
     assert cli_main(["config-check"])==0
 
 def test_pyproject_package_ready():
     text=open("pyproject.toml").read()
-    assert 'name = "bankshield-ai"' in text and 'version = "1.0.0"' in text
+    assert 'name = "bankshield-ai"' in text and 'version = "1.1.0"' in text
     assert 'bankshield = "app.cli:main"' in text
 
 def test_docs_pages_exist():
@@ -49,4 +49,4 @@ def test_docs_pages_exist():
 
 def test_dashboard_v07():
     page=client.get("/").text
-    assert "v1.0.0" in page and "Phase 4 Upgrade Stable" in page
+    assert "v1.1.0" in page and "Analyst Workflow" in page
