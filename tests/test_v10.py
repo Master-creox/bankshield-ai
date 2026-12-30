@@ -15,10 +15,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_version_phase_and_release_info():
     h = client.get("/api/v1/health").json()
-    assert h["version"] == "1.6.0" and h["phase"] == "phase-5-upgrade-level-3"
+    assert h["version"] == "1.7.0" and h["phase"] == "phase-5-upgrade-level-4"
     assert h["prototype"] is True and h["data"] == "synthetic only"
     info = client.get("/api/v1/release/info").json()
-    assert info["version"] == "1.6.0"
+    assert info["version"] == "1.7.0"
     assert info["package"]["published_to_pypi"] is False
     assert info["sbom"] == "docs/sbom.cyclonedx.json"
 
@@ -113,13 +113,13 @@ def test_ttl_cache():
 def test_gzip_dashboard():
     r = client.get("/", headers={"Accept-Encoding": "gzip"})
     assert r.status_code == 200
-    assert "v1.6.0" in r.text and "Analyst Workflow" in r.text
+    assert "v1.7.0" in r.text and "Analyst Workflow" in r.text
 
 
 def test_sbom_and_docs_present():
     sbom = json.loads((ROOT / "docs" / "sbom.cyclonedx.json").read_text())
     assert sbom["bomFormat"] == "CycloneDX"
-    assert sbom["metadata"]["component"]["version"] == "1.6.0"
+    assert sbom["metadata"]["component"]["version"] == "1.7.0"
     names = {c["name"] for c in sbom["components"]}
     assert names == {"fastapi", "uvicorn", "pydantic", "cryptography"}
     for doc in ("migration-v1.md", "security-review-v1.md",
@@ -130,6 +130,6 @@ def test_sbom_and_docs_present():
 
 def test_package_metadata_final_not_published():
     text = (ROOT / "pyproject.toml").read_text()
-    assert 'version = "1.6.0"' in text
+    assert 'version = "1.7.0"' in text
     assert "Development Status :: 4 - Beta" in text  # honest, not 5/Stable
     assert os.environ.get("BANKSHIELD_PUBLISH_PYPI") is None

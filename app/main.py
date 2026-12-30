@@ -1,4 +1,4 @@
-"""BankShield AI — FastAPI core (v1.6.0, Phase 5 Upgrade Level 3).
+"""BankShield AI — FastAPI core (v1.7.0, Phase 5 Upgrade Level 4).
 
 Defensive prototype. Synthetic data only. No real bank system is
 connected, scanned or touched.
@@ -59,11 +59,14 @@ from .phase5_level2 import (ExactlyOnceStream, apply_ring_case_links,
 from .phase5_level3 import (SchemaRegistry, fairness_audit,
                             fraud_ring_evolution,
                             shift_handover_report)
+from .phase5_level4 import (WindowStream, fraud_ring_forecast,
+                            incident_timeline, model_monitoring,
+                            window_aggregate)
 from .adaptive import (PLAYBOOKS, AdaptiveThresholds, AttackerProfiler,
                        FederatedSimulation, PlaybookEngine,
                        assess_voice_approval, guard_chatbot_input)
 
-app = FastAPI(title="BankShield AI", version="1.6.0",
+app = FastAPI(title="BankShield AI", version="1.7.0",
               description="Real-time bank fraud firewall prototype — synthetic data only.")
 app.state.rate_limiter = TokenBucketLimiter(
     int(os.environ.get("BANKSHIELD_RATE_LIMIT_PER_MIN", "300")))
@@ -142,11 +145,13 @@ model_registry = ModelRegistry()
 backpressure_stream = BackpressureStream(capacity=100, policy="reject")
 exactly_once_stream = ExactlyOnceStream()
 schema_registry = SchemaRegistry()
+window_stream = WindowStream()
 app.state.stream_broker = stream_broker
 app.state.model_registry = model_registry
 app.state.backpressure_stream = backpressure_stream
 app.state.exactly_once_stream = exactly_once_stream
 app.state.schema_registry = schema_registry
+app.state.window_stream = window_stream
 
 cipher = FieldCipher()
 mfa = MfaService()
@@ -318,8 +323,8 @@ def _security_status_uncached() -> dict:
 
 @app.get("/api/v1/health")
 def health() -> dict:
-    return {"status": "ok", "service": "bankshield-ai", "version": "1.6.0",
-            "phase": "phase-5-upgrade-level-3",
+    return {"status": "ok", "service": "bankshield-ai", "version": "1.7.0",
+            "phase": "phase-5-upgrade-level-4",
             "api_stability": "v1 frozen; additive changes only",
             "config": validate_config(),
             "multi_tenant": True, "default_tenant": DEFAULT_TENANT,
@@ -352,7 +357,7 @@ def ready() -> dict:
               "database": bool(database_config()),
               "audit_chain": store.verify_audit_chain().get("valid", True)}
     return {"ready": all(checks.values()), "checks": checks,
-            "version": "1.6.0", "phase": "phase-5-upgrade-level-3", "data": "synthetic only"}
+            "version": "1.7.0", "phase": "phase-5-upgrade-level-4", "data": "synthetic only"}
 
 
 @app.get("/api/v1/config/validate")
@@ -755,7 +760,7 @@ def webhook_status() -> dict:
 @app.post("/api/v1/webhooks/test", dependencies=[Depends(require_role("admin"))])
 def webhook_test() -> dict:
     result = webhooks.send_with_retry("webhook_test",
-                           {"service": "bankshield-ai", "version": "1.6.0",
+                           {"service": "bankshield-ai", "version": "1.7.0",
                             "data": "synthetic only"})
     store.record_webhook("webhook_test", result)
     if result.get("dead_letter"):
@@ -1224,7 +1229,7 @@ class PlaybookDecision(BaseModel):
 
 @app.get("/api/v1/adaptive/status", dependencies=[Depends(require_role("viewer"))])
 def adaptive_status() -> dict:
-    return {"phase": "phase-5-upgrade-level-3", "version": "1.6.0",
+    return {"phase": "phase-5-upgrade-level-4", "version": "1.7.0",
             "attackers": attacker_profiler.summary(),
             "thresholds": adaptive_thresholds.all_thresholds(),
             "federated": federated.status(),
@@ -1574,7 +1579,7 @@ def run_export_schedule(schedule_id: int, actor: str = "analyst",
                                    next_run(schedule["cadence"]), actor)
 
 
-# --- Phase 4 Final suite (carried into v1.6.0): simulation suite, executive summary,
+# --- Phase 4 Final suite (carried into v1.7.0): simulation suite, executive summary,
 # honest compliance mapping (mapping only, never certification) ---
 @app.get("/api/v1/simulation/suite",
          dependencies=[Depends(require_role("viewer"))])
@@ -1612,7 +1617,7 @@ def executive_page() -> str:
     return EXECUTIVE_HTML
 
 
-# --- Phase 5 (v1.3.0, carried into v1.6.0): streaming simulation, fraud rings,
+# --- Phase 5 (v1.3.0, carried into v1.7.0): streaming simulation, fraud rings,
 # customer risk journey, ML model registry simulation ---
 class StreamPublish(BaseModel):
     topic: str = Field(default="transactions", min_length=1, max_length=80)
@@ -1706,7 +1711,7 @@ def model_drift(name: str, current_f1: float = 0.90) -> dict:
     return result
 
 
-# --- v1.4.0 Phase 5 Upgrade 1 (carried into v1.6.0): backpressure + dead-letter,
+# --- v1.4.0 Phase 5 Upgrade 1 (carried into v1.7.0): backpressure + dead-letter,
 # fraud-ring visualization data, model A/B test, alert correlation ---
 class BackpressurePublish(BaseModel):
     key: str = Field(default="ACC-1001", max_length=120)
@@ -1794,7 +1799,7 @@ def model_ab_test(name: str, body: ABTestRequest) -> dict:
 
 
 
-# --- v1.5.0 Phase 5 Upgrade Level 2 (carried into v1.6.0): exactly-once stream simulation,
+# --- v1.5.0 Phase 5 Upgrade Level 2 (carried into v1.7.0): exactly-once stream simulation,
 # fraud-ring case linking, SHAP-like explainability, SLA escalation ---
 class ExactlyOncePublish(BaseModel):
     producer_id: str = Field(default="bankshield-producer",
@@ -1900,7 +1905,7 @@ def analyst_sla_escalations_run(
     return result
 
 
-# --- v1.6.0 Phase 5 Upgrade Level 3: schema registry simulation,
+# --- v1.6.0 Phase 5 Upgrade Level 3 (carried into v1.7.0): schema registry simulation,
 # fraud-ring temporal evolution, fairness audit, shift handover ---
 class SchemaRegister(BaseModel):
     subject: str = Field(min_length=1, max_length=120)
@@ -2016,3 +2021,97 @@ def analyst_shift_handover(
     if format != "json":
         raise HTTPException(422, "format must be json or markdown")
     return {"tenant_id": tenant, **report}
+
+# --- v1.7.0 Phase 5 Upgrade Level 4: stream windowing/aggregation,
+# fraud-ring risk forecasting, model monitoring, incident timeline ---
+class WindowAggregateRequest(BaseModel):
+    events: list[dict]
+    window_type: str = "tumbling"
+    window_seconds: float = Field(default=300, gt=0, le=86400)
+    hop_seconds: float | None = Field(default=None, gt=0, le=86400)
+    gap_seconds: float = Field(default=120, gt=0, le=86400)
+    allowed_lateness_seconds: float = Field(default=60, ge=0, le=86400)
+    watermark: float | None = None
+
+class WindowIngestRequest(BaseModel):
+    events: list[dict]
+
+@app.get("/api/v1/stream/windows/status",
+         dependencies=[Depends(require_role("viewer"))])
+def stream_windows_status() -> dict:
+    return window_stream.status()
+
+@app.post("/api/v1/stream/windows/ingest",
+          dependencies=[Depends(require_role("analyst"))])
+def stream_windows_ingest(body: WindowIngestRequest) -> dict:
+    try:
+        return window_stream.ingest(body.events)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+@app.post("/api/v1/stream/windows/aggregate",
+          dependencies=[Depends(require_role("viewer"))])
+def stream_windows_aggregate(body: WindowAggregateRequest) -> dict:
+    try:
+        return window_aggregate(
+            body.events, window_type=body.window_type,
+            window_seconds=body.window_seconds,
+            hop_seconds=body.hop_seconds, gap_seconds=body.gap_seconds,
+            allowed_lateness_seconds=body.allowed_lateness_seconds,
+            watermark=body.watermark)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+@app.post("/api/v1/stream/windows/simulate",
+          dependencies=[Depends(require_role("analyst"))])
+def stream_windows_simulate(count: int = 120, seed: int = 42) -> dict:
+    result = window_stream.simulate(count=count, seed=seed)
+    _publish("stream_windows_simulated",
+             {"events": result["simulated_events"]})
+    return result
+
+@app.get("/api/v1/graph/fraud-rings/forecast",
+         dependencies=[Depends(require_role("viewer"))])
+def graph_fraud_ring_forecast(
+        windows: int = 4, horizon: int = 2, min_size: int = 3,
+        x_tenant_id: str | None = Header(default=None)) -> dict:
+    tenant = tenant_of(x_tenant_id)
+    try:
+        return {"tenant_id": tenant, **fraud_ring_forecast(
+            engine_for(tenant).graph, windows=windows,
+            horizon=horizon, min_size=min_size)}
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+@app.get("/api/v1/models/monitoring",
+         dependencies=[Depends(require_role("viewer"))])
+def models_monitoring(points: int = 24, seed: int = 42,
+                      x_tenant_id: str | None = Header(default=None)) -> dict:
+    tenant = tenant_of(x_tenant_id)
+    try:
+        return model_monitoring(model_registry, store,
+                                tenant_id=tenant, points=points,
+                                seed=seed)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+@app.get("/api/v1/incident/timeline",
+         dependencies=[Depends(require_role("viewer"))])
+def incident_timeline_endpoint(
+        account_id: str | None = None, case_id: int | None = None,
+        limit: int = 200, format: str = "json",
+        x_tenant_id: str | None = Header(default=None)):
+    tenant = tenant_of(x_tenant_id)
+    try:
+        report = incident_timeline(store, tenant,
+                                   account_id=account_id,
+                                   case_id=case_id, limit=limit)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc))
+    if format == "markdown":
+        return PlainTextResponse(report["markdown"],
+                                 media_type="text/markdown")
+    if format != "json":
+        raise HTTPException(422, "format must be json or markdown")
+    return report
+

@@ -16,7 +16,7 @@ TS = datetime(2026, 12, 29, 12, 0, tzinfo=timezone.utc)
 
 def test_version_and_rules_endpoint():
     h = client.get("/api/v1/health").json()
-    assert h["version"] == "1.6.0" and h["phase"] == "phase-5-upgrade-level-3"
+    assert h["version"] == "1.7.0" and h["phase"] == "phase-5-upgrade-level-4"
     r = client.get("/api/v1/rules").json()
     assert r["rule_version"] == RULE_VERSION == "5.0.0"
     assert "5.0.0" in RULE_CHANGELOG and "4.0.0" in RULE_CHANGELOG and r["guardrails"]
@@ -98,4 +98,4 @@ def test_incident_completeness():
 
 def test_dashboard_resume_wiring():
     html = client.get("/").text
-    assert "v1.6.0" in html and "last_event_id" in html and "replay_gap" in html
+    assert "v1.7.0" in html and "last_event_id" in html and "replay_gap" in html

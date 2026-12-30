@@ -1,5 +1,25 @@
 # Changelog
 
+## v1.7.0 — 2026-12-30 (Phase 5 Upgrade Level 4)
+- Stream windowing/aggregation simulation: event-time tumbling,
+  hopping and session windows per key, watermark + allowed lateness
+  (late events counted and reported, never silently merged), bounded
+  ingest buffer, checksummed aggregates
+- Fraud-ring risk forecasting: least-squares linear-trend
+  extrapolation of ring size/amount/risk over evolution history,
+  fit R2 + confidence labels, growing high-risk rings flagged for
+  priority review (planning aid, not a prediction about real people)
+- Model monitoring dashboard data: seeded synthetic series per
+  champion (precision/recall/F1 drift, latency p50/p95, throughput,
+  error rate, feature PSI), threshold alerts for analyst review,
+  nothing auto-retrains or auto-promotes
+- Incident timeline reconstruction: tenant-scoped chronological
+  merge of synthetic decisions/alerts/cases/audit, phase
+  classification, gaps/duration, JSON + Markdown, checksum
+- Dashboard Phase 5 Upgrade Level 4 branding/panels,
+  docs/phase5-upgrade-level-4.md, SBOM regenerated
+- 211 tests; synthetic-data prototype, not PyPI-published
+
 ## v1.6.0 — 2026-12-30 (Phase 5 Upgrade Level 3)
 - Stream schema registry simulation: versioned subjects with
   BACKWARD/FORWARD/FULL compatibility gates, incompatible

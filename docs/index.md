@@ -1,4 +1,4 @@
-# BankShield AI — Documentation Index (v1.6.0, Phase 5 Upgrade Level 3)
+# BankShield AI — Documentation Index (v1.7.0, Phase 5 Upgrade Level 4)
 
 Defensive bank fraud firewall **prototype, synthetic data only**.
 Not production banking software. No compliance certification is claimed.
@@ -18,6 +18,7 @@ Not production banking software. No compliance certification is claimed.
 - [Performance](performance.md)
 
 ## Features by phase
+- [Phase 5 Upgrade Level 4](phase5-upgrade-level-4.md) — stream windowing, ring risk forecast, model monitoring, incident timeline
 - [Phase 5 Upgrade Level 3](phase5-upgrade-level-3.md) — schema registry, ring evolution, fairness audit, shift handover
 - [Phase 5 Upgrade Level 2](phase5-upgrade-level-2.md) — exactly-once stream, ring case linking, SHAP-like explainability, SLA escalation
 - [Phase 5 Upgrade 1](phase5-upgrade-1.md) — backpressure/dead-letter, ring visualization, A/B test, alert correlation
@@ -26,6 +27,12 @@ Not production banking software. No compliance certification is claimed.
 - [Analyst workflow](analyst-workflow.md) — v1.1.0
 - [Compliance mapping](compliance-mapping.md) — honest mapping, not certification
 - [Migration to v1](migration-v1.md)
+
+## Phase 5 Upgrade Level 4 endpoints (v1.7.0)
+- `GET /api/v1/stream/windows/status` + `POST .../ingest|aggregate|simulate` — event-time window aggregation simulation
+- `GET /api/v1/graph/fraud-rings/forecast` — ring size/amount/risk trend forecast (planning aid)
+- `GET /api/v1/models/monitoring` — synthetic model monitoring dashboard data + alerts
+- `GET /api/v1/incident/timeline` — reconstructed incident timeline (JSON/Markdown)
 
 ## Phase 5 Upgrade Level 3 endpoints (v1.6.0)
 - `GET|POST /api/v1/stream/schema-registry` + `/check` + `/validate` — schema versions, compatibility gates, payload validation

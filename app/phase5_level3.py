@@ -1,4 +1,4 @@
-"""Phase 5 Upgrade Level 3 (v1.6.0): stream schema registry simulation,
+"""Phase 5 Upgrade Level 3 (v1.6.0, carried into v1.7.0): stream schema registry simulation,
 fraud-ring temporal evolution, model fairness audit simulation, and SOC
 shift handover report.
 
