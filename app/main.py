@@ -1,4 +1,4 @@
-"""BankShield AI — FastAPI core (v1.5.0, Phase 5 Upgrade Level 2).
+"""BankShield AI — FastAPI core (v1.6.0, Phase 5 Upgrade Level 3).
 
 Defensive prototype. Synthetic data only. No real bank system is
 connected, scanned or touched.
@@ -56,11 +56,14 @@ from .phase5_upgrade import (BackpressureStream, ab_test_simulation,
 from .phase5_level2 import (ExactlyOnceStream, apply_ring_case_links,
                             explain_features, ring_case_link_plan,
                             run_sla_escalations, sla_escalation_plan)
+from .phase5_level3 import (SchemaRegistry, fairness_audit,
+                            fraud_ring_evolution,
+                            shift_handover_report)
 from .adaptive import (PLAYBOOKS, AdaptiveThresholds, AttackerProfiler,
                        FederatedSimulation, PlaybookEngine,
                        assess_voice_approval, guard_chatbot_input)
 
-app = FastAPI(title="BankShield AI", version="1.5.0",
+app = FastAPI(title="BankShield AI", version="1.6.0",
               description="Real-time bank fraud firewall prototype — synthetic data only.")
 app.state.rate_limiter = TokenBucketLimiter(
     int(os.environ.get("BANKSHIELD_RATE_LIMIT_PER_MIN", "300")))
@@ -138,10 +141,12 @@ stream_broker = StreamBroker()
 model_registry = ModelRegistry()
 backpressure_stream = BackpressureStream(capacity=100, policy="reject")
 exactly_once_stream = ExactlyOnceStream()
+schema_registry = SchemaRegistry()
 app.state.stream_broker = stream_broker
 app.state.model_registry = model_registry
 app.state.backpressure_stream = backpressure_stream
 app.state.exactly_once_stream = exactly_once_stream
+app.state.schema_registry = schema_registry
 
 cipher = FieldCipher()
 mfa = MfaService()
@@ -313,8 +318,8 @@ def _security_status_uncached() -> dict:
 
 @app.get("/api/v1/health")
 def health() -> dict:
-    return {"status": "ok", "service": "bankshield-ai", "version": "1.5.0",
-            "phase": "phase-5-upgrade-level-2",
+    return {"status": "ok", "service": "bankshield-ai", "version": "1.6.0",
+            "phase": "phase-5-upgrade-level-3",
             "api_stability": "v1 frozen; additive changes only",
             "config": validate_config(),
             "multi_tenant": True, "default_tenant": DEFAULT_TENANT,
@@ -347,7 +352,7 @@ def ready() -> dict:
               "database": bool(database_config()),
               "audit_chain": store.verify_audit_chain().get("valid", True)}
     return {"ready": all(checks.values()), "checks": checks,
-            "version": "1.5.0", "phase": "phase-5-upgrade-level-2", "data": "synthetic only"}
+            "version": "1.6.0", "phase": "phase-5-upgrade-level-3", "data": "synthetic only"}
 
 
 @app.get("/api/v1/config/validate")
@@ -750,7 +755,7 @@ def webhook_status() -> dict:
 @app.post("/api/v1/webhooks/test", dependencies=[Depends(require_role("admin"))])
 def webhook_test() -> dict:
     result = webhooks.send_with_retry("webhook_test",
-                           {"service": "bankshield-ai", "version": "1.5.0",
+                           {"service": "bankshield-ai", "version": "1.6.0",
                             "data": "synthetic only"})
     store.record_webhook("webhook_test", result)
     if result.get("dead_letter"):
@@ -1219,7 +1224,7 @@ class PlaybookDecision(BaseModel):
 
 @app.get("/api/v1/adaptive/status", dependencies=[Depends(require_role("viewer"))])
 def adaptive_status() -> dict:
-    return {"phase": "phase-5-upgrade-level-2", "version": "1.5.0",
+    return {"phase": "phase-5-upgrade-level-3", "version": "1.6.0",
             "attackers": attacker_profiler.summary(),
             "thresholds": adaptive_thresholds.all_thresholds(),
             "federated": federated.status(),
@@ -1569,7 +1574,7 @@ def run_export_schedule(schedule_id: int, actor: str = "analyst",
                                    next_run(schedule["cadence"]), actor)
 
 
-# --- Phase 4 Final suite (carried into v1.5.0): simulation suite, executive summary,
+# --- Phase 4 Final suite (carried into v1.6.0): simulation suite, executive summary,
 # honest compliance mapping (mapping only, never certification) ---
 @app.get("/api/v1/simulation/suite",
          dependencies=[Depends(require_role("viewer"))])
@@ -1607,7 +1612,7 @@ def executive_page() -> str:
     return EXECUTIVE_HTML
 
 
-# --- Phase 5 (v1.3.0, carried into v1.5.0): streaming simulation, fraud rings,
+# --- Phase 5 (v1.3.0, carried into v1.6.0): streaming simulation, fraud rings,
 # customer risk journey, ML model registry simulation ---
 class StreamPublish(BaseModel):
     topic: str = Field(default="transactions", min_length=1, max_length=80)
@@ -1701,7 +1706,7 @@ def model_drift(name: str, current_f1: float = 0.90) -> dict:
     return result
 
 
-# --- v1.4.0 Phase 5 Upgrade 1 (carried into v1.5.0): backpressure + dead-letter,
+# --- v1.4.0 Phase 5 Upgrade 1 (carried into v1.6.0): backpressure + dead-letter,
 # fraud-ring visualization data, model A/B test, alert correlation ---
 class BackpressurePublish(BaseModel):
     key: str = Field(default="ACC-1001", max_length=120)
@@ -1789,7 +1794,7 @@ def model_ab_test(name: str, body: ABTestRequest) -> dict:
 
 
 
-# --- v1.5.0 Phase 5 Upgrade Level 2: exactly-once stream simulation,
+# --- v1.5.0 Phase 5 Upgrade Level 2 (carried into v1.6.0): exactly-once stream simulation,
 # fraud-ring case linking, SHAP-like explainability, SLA escalation ---
 class ExactlyOncePublish(BaseModel):
     producer_id: str = Field(default="bankshield-producer",
@@ -1893,3 +1898,121 @@ def analyst_sla_escalations_run(
     _publish("sla_escalation_run",
              {"applied": result["applied_count"]})
     return result
+
+
+# --- v1.6.0 Phase 5 Upgrade Level 3: schema registry simulation,
+# fraud-ring temporal evolution, fairness audit, shift handover ---
+class SchemaRegister(BaseModel):
+    subject: str = Field(min_length=1, max_length=120)
+    fields: dict
+    compatibility: str = "BACKWARD"
+
+class SchemaCheck(BaseModel):
+    subject: str = Field(min_length=1, max_length=120)
+    fields: dict
+    compatibility: str | None = None
+
+class SchemaValidate(BaseModel):
+    subject: str = Field(min_length=1, max_length=120)
+    payload: dict
+    version: int | None = None
+
+class FairnessAuditRequest(BaseModel):
+    sample_size: int = Field(default=4000, ge=100, le=100000)
+    seed: int = 42
+    groups: list[dict] | None = None
+
+@app.get("/api/v1/stream/schema-registry",
+         dependencies=[Depends(require_role("viewer"))])
+def schema_registry_list() -> dict:
+    return schema_registry.list_subjects()
+
+@app.get("/api/v1/stream/schema-registry/{subject}",
+         dependencies=[Depends(require_role("viewer"))])
+def schema_registry_get(subject: str,
+                        version: int | None = None) -> dict:
+    record = schema_registry.get(subject, version)
+    if record is None:
+        raise HTTPException(404, "schema subject/version not found")
+    return record
+
+@app.post("/api/v1/stream/schema-registry/check",
+          dependencies=[Depends(require_role("viewer"))])
+def schema_registry_check(body: SchemaCheck) -> dict:
+    try:
+        return schema_registry.check(body.subject, body.fields,
+                                     body.compatibility)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+@app.post("/api/v1/stream/schema-registry",
+          dependencies=[Depends(require_role("analyst"))])
+def schema_registry_register(body: SchemaRegister,
+                             actor: str = "analyst") -> dict:
+    try:
+        result = schema_registry.register(body.subject, body.fields,
+                                          body.compatibility)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    if not result["registered"]:
+        raise HTTPException(409, result["reason"])
+    store.audit_entry(actor, "schema_registered",
+                      "phase-5-upgrade-level-3",
+                      f"{body.subject} v{result['version']}")
+    _publish("schema_registered",
+             {"subject": body.subject, "version": result["version"]})
+    return result
+
+@app.post("/api/v1/stream/schema-registry/validate",
+          dependencies=[Depends(require_role("viewer"))])
+def schema_registry_validate(body: SchemaValidate) -> dict:
+    try:
+        return schema_registry.validate_payload(
+            body.subject, body.payload, body.version)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc))
+
+@app.get("/api/v1/graph/fraud-rings/evolution",
+         dependencies=[Depends(require_role("viewer"))])
+def graph_fraud_ring_evolution(
+        windows: int = 4, min_size: int = 3,
+        x_tenant_id: str | None = Header(default=None)) -> dict:
+    tenant = tenant_of(x_tenant_id)
+    return {"tenant_id": tenant, **fraud_ring_evolution(
+        engine_for(tenant).graph, windows=windows, min_size=min_size)}
+
+@app.post("/api/v1/models/{name}/fairness-audit",
+          dependencies=[Depends(require_role("analyst"))])
+def model_fairness_audit(name: str,
+                         body: FairnessAuditRequest) -> dict:
+    if name not in model_registry.models:
+        raise HTTPException(404, "model not found")
+    try:
+        result = fairness_audit(name, sample_size=body.sample_size,
+                                seed=body.seed, groups=body.groups)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    store.audit_entry("system", "model_fairness_audit",
+                      f"model:{name}",
+                      f"verdict {result['verdict']}, four-fifths "
+                      f"{result['four_fifths_ratio']} (synthetic)")
+    _publish("model_fairness_audit",
+             {"model": name, "verdict": result["verdict"]})
+    return result
+
+@app.get("/api/v1/analyst/shift-handover",
+         dependencies=[Depends(require_role("viewer"))])
+def analyst_shift_handover(
+        shift: str = "night", outgoing: str = "outgoing-analyst",
+        incoming: str = "incoming-analyst", format: str = "json",
+        x_tenant_id: str | None = Header(default=None)):
+    tenant = tenant_of(x_tenant_id)
+    report = shift_handover_report(store, tenant, shift=shift,
+                                   outgoing=outgoing,
+                                   incoming=incoming)
+    if format == "markdown":
+        return PlainTextResponse(report["markdown"],
+                                 media_type="text/markdown")
+    if format != "json":
+        raise HTTPException(422, "format must be json or markdown")
+    return {"tenant_id": tenant, **report}

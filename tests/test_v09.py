@@ -25,10 +25,10 @@ BASE = datetime(2026, 12, 29, 12, 0, tzinfo=timezone.utc)
 
 def test_version_phase4_and_adaptive_status():
     h = client.get("/api/v1/health").json()
-    assert h["version"] == "1.5.0" and h["phase"] == "phase-5-upgrade-level-2"
+    assert h["version"] == "1.6.0" and h["phase"] == "phase-5-upgrade-level-3"
     assert "adaptive" in h and "playbooks" in h["adaptive"]
     s = client.get("/api/v1/adaptive/status").json()
-    assert s["phase"] == "phase-5-upgrade-level-2" and s["data"] == "synthetic only"
+    assert s["phase"] == "phase-5-upgrade-level-3" and s["data"] == "synthetic only"
     assert "simulated" in s["honest_scope"]
 
 
@@ -274,7 +274,7 @@ def test_redteam_scenarios_defensive():
 
 def test_dashboard_phase4_panel():
     html = client.get("/").text
-    assert "v1.5.0" in html and "Analyst Workflow" in html
+    assert "v1.6.0" in html and "Analyst Workflow" in html
     assert "Adaptive AI defence (Phase 4 Upgrade)" in html
     assert "Attacker behaviour profiles" in html
     assert "redteam_threshold_probing" in html

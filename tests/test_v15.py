@@ -1,4 +1,4 @@
-"""v1.5.0 Phase 5 Upgrade Level 2 tests: exactly-once stream simulation,
+"""v1.6.0 Phase 5 Upgrade Level 2 tests: exactly-once stream simulation,
 fraud-ring case linking, SHAP-like explainability, SLA escalation."""
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -18,11 +18,11 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def test_version_phase5_upgrade_level2():
     h = client.get("/api/v1/health").json()
-    assert h["version"] == "1.5.0"
-    assert h["phase"] == "phase-5-upgrade-level-2"
+    assert h["version"] == "1.6.0"
+    assert h["phase"] == "phase-5-upgrade-level-3"
     info = client.get("/api/v1/release/info").json()
-    assert info["version"] == "1.5.0"
-    assert info["release"] == "Phase 5 Upgrade Level 2"
+    assert info["version"] == "1.6.0"
+    assert info["release"] == "Phase 5 Upgrade Level 3"
     assert "docs/phase5-upgrade-level-2.md" in info["docs"]
     assert info["package"]["published_to_pypi"] is False
 
@@ -200,7 +200,7 @@ def test_sla_api_plan_and_dashboard_and_notes():
     r = client.get("/api/v1/analyst/sla-escalations")
     assert r.status_code == 200 and r.json()["dry_run"] is True
     page = client.get("/").text
-    assert "v1.5.0" in page and "Phase 5 Upgrade Level 2" in page
+    assert "v1.6.0" in page and "Phase 5 Upgrade Level 2" in page
     assert "Exactly-once" in page and "SLA escalation" in page
     notes = (ROOT / "RELEASE_NOTES_v1.5.0.md").read_text()
     assert "Phase 5 Upgrade Level 2" in notes

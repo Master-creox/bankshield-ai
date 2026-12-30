@@ -1,5 +1,23 @@
 # Changelog
 
+## v1.6.0 — 2026-12-30 (Phase 5 Upgrade Level 3)
+- Stream schema registry simulation: versioned subjects with
+  BACKWARD/FORWARD/FULL compatibility gates, incompatible
+  registrations refused with reasons, SHA-256 fingerprints, payload
+  validation with unknown-field warnings
+- Fraud-ring temporal evolution: cumulative time-window snapshots,
+  Jaccard member-overlap tracking, formed/expanded/stable events,
+  new-member lists and ring growth (review signal, not proof)
+- Model fairness audit simulation: synthetic operational cohorts
+  (channel/account age only, no protected attributes), selection
+  rate/TPR/FPR gaps, four-fifths ratio, pass/review verdict with
+  findings (not fairness certification)
+- SOC shift handover report: tenant-scoped queue/SLA/case/watchlist
+  snapshot with next actions, JSON + Markdown, checksum
+- Dashboard Phase 5 Upgrade Level 3 branding/panels,
+  docs/phase5-upgrade-level-3.md, SBOM regenerated
+- 194 tests; synthetic-data prototype, not PyPI-published
+
 ## v1.5.0 — 2026-12-30 (Phase 5 Upgrade Level 2)
 - Stream exactly-once simulation: idempotent producer (producer_id +
   sequence dedupe) + consumer dedupe ledger; producer retries and

@@ -1,4 +1,4 @@
-# BankShield AI — Documentation Index (v1.5.0, Phase 5 Upgrade Level 2)
+# BankShield AI — Documentation Index (v1.6.0, Phase 5 Upgrade Level 3)
 
 Defensive bank fraud firewall **prototype, synthetic data only**.
 Not production banking software. No compliance certification is claimed.
@@ -18,6 +18,7 @@ Not production banking software. No compliance certification is claimed.
 - [Performance](performance.md)
 
 ## Features by phase
+- [Phase 5 Upgrade Level 3](phase5-upgrade-level-3.md) — schema registry, ring evolution, fairness audit, shift handover
 - [Phase 5 Upgrade Level 2](phase5-upgrade-level-2.md) — exactly-once stream, ring case linking, SHAP-like explainability, SLA escalation
 - [Phase 5 Upgrade 1](phase5-upgrade-1.md) — backpressure/dead-letter, ring visualization, A/B test, alert correlation
 - [Phase 5](phase5.md) — streaming, fraud rings, risk journey, ML registry
@@ -25,6 +26,12 @@ Not production banking software. No compliance certification is claimed.
 - [Analyst workflow](analyst-workflow.md) — v1.1.0
 - [Compliance mapping](compliance-mapping.md) — honest mapping, not certification
 - [Migration to v1](migration-v1.md)
+
+## Phase 5 Upgrade Level 3 endpoints (v1.6.0)
+- `GET|POST /api/v1/stream/schema-registry` + `/check` + `/validate` — schema versions, compatibility gates, payload validation
+- `GET /api/v1/graph/fraud-rings/evolution` — ring formation/growth over time windows
+- `POST /api/v1/models/{name}/fairness-audit` — synthetic cohort fairness audit (not certification)
+- `GET /api/v1/analyst/shift-handover` — SOC handover snapshot (JSON/Markdown)
 
 ## Phase 5 Upgrade Level 2 endpoints (v1.5.0)
 - `GET /api/v1/stream/exactly-once/status` + `POST .../simulate` — idempotent producer + dedupe ledger simulation
