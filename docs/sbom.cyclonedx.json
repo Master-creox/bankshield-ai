@@ -3,7 +3,7 @@
   "specVersion": "1.5",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-30T15:11:27.319549+00:00",
+    "timestamp": "2026-12-30T15:15:08.869435+00:00",
     "tools": [
       {
         "vendor": "BankShield AI",
@@ -13,7 +13,7 @@
     "component": {
       "type": "application",
       "name": "bankshield-ai",
-      "version": "1.4.0",
+      "version": "1.5.0",
       "description": "Defensive bank fraud firewall prototype \u2014 synthetic data only"
     }
   },

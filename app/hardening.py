@@ -14,8 +14,8 @@ import uuid
 
 from fastapi.responses import JSONResponse
 
-VERSION = "1.4.0"
-PHASE = "phase-5-upgrade-1"
+VERSION = "1.5.0"
+PHASE = "phase-5-upgrade-level-2"
 DEFAULT_MAX_BODY_BYTES = 262_144  # 256 KiB — plenty for scoring events
 _SAFE_REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
@@ -160,7 +160,7 @@ def production_readiness(env=None) -> dict:
         "config_blockers": blockers,
         "config_warnings": warnings,
         "checks_passed": passed,
-        "note": ("v1.4.0 is a stable-API synthetic-data prototype. "
+        "note": ("v1.5.0 is a stable-API synthetic-data prototype. "
                  "Clearing every config blocker still does not make it "
                  "production banking software; real deployment needs "
                  "bank-grade infra, audits and compliance review."),
@@ -171,7 +171,7 @@ RELEASE_MANIFEST = {
     "service": "bankshield-ai",
     "version": VERSION,
     "phase": PHASE,
-    "release": "Phase 5 Upgrade 1",
+    "release": "Phase 5 Upgrade Level 2",
     "api_stability": "v1 frozen; additive changes only; breaking = /api/v2",
     "data": "synthetic only",
     "prototype": True,
@@ -185,6 +185,7 @@ RELEASE_MANIFEST = {
              "docs/migration-v1.md", "docs/security-review-v1.md",
              "docs/dependency-audit.md", "docs/performance.md", "docs/analyst-workflow.md",
              "docs/index.md", "docs/compliance-mapping.md", "docs/demo-script.md", "docs/phase5.md",
-             "docs/phase5-upgrade-1.md"],
+             "docs/phase5-upgrade-1.md",
+             "docs/phase5-upgrade-level-2.md"],
     "sbom": "docs/sbom.cyclonedx.json",
 }

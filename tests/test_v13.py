@@ -9,9 +9,9 @@ client=TestClient(app); ROOT=Path(__file__).resolve().parent.parent
 
 def test_version_phase5():
     h=client.get("/api/v1/health").json()
-    assert h["version"]=="1.4.0" and h["phase"]=="phase-5-upgrade-1"
+    assert h["version"]=="1.5.0" and h["phase"]=="phase-5-upgrade-level-2"
     info=client.get("/api/v1/release/info").json()
-    assert info["version"]=="1.4.0" and info["release"]=="Phase 5 Upgrade 1"
+    assert info["version"]=="1.5.0" and info["release"]=="Phase 5 Upgrade Level 2"
     assert "docs/phase5.md" in info["docs"]
     assert info["package"]["published_to_pypi"] is False
 
@@ -74,7 +74,7 @@ def test_model_registry_endpoints():
 
 def test_dashboard_phase5_and_docs():
     page=client.get("/").text
-    assert "v1.4.0" in page and "Phase 5" in page and "Fraud ring" in page
+    assert "v1.5.0" in page and "Phase 5" in page and "Fraud ring" in page
     doc=(ROOT/"docs/phase5.md").read_text()
     assert "Kafka-like" in doc and "synthetic" in doc.lower()
     notes=(ROOT/"RELEASE_NOTES_v1.3.0.md").read_text()

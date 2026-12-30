@@ -1,4 +1,4 @@
-"""BankShield AI — FastAPI core (v1.4.0, Phase 5 Upgrade 1).
+"""BankShield AI — FastAPI core (v1.5.0, Phase 5 Upgrade Level 2).
 
 Defensive prototype. Synthetic data only. No real bank system is
 connected, scanned or touched.
@@ -53,11 +53,14 @@ from .final_suite import (EXECUTIVE_HTML, compliance_mapping,
 from .phase5 import ModelRegistry, StreamBroker, fraud_rings, risk_journey
 from .phase5_upgrade import (BackpressureStream, ab_test_simulation,
                              correlate_alerts, fraud_ring_visualization)
+from .phase5_level2 import (ExactlyOnceStream, apply_ring_case_links,
+                            explain_features, ring_case_link_plan,
+                            run_sla_escalations, sla_escalation_plan)
 from .adaptive import (PLAYBOOKS, AdaptiveThresholds, AttackerProfiler,
                        FederatedSimulation, PlaybookEngine,
                        assess_voice_approval, guard_chatbot_input)
 
-app = FastAPI(title="BankShield AI", version="1.4.0",
+app = FastAPI(title="BankShield AI", version="1.5.0",
               description="Real-time bank fraud firewall prototype — synthetic data only.")
 app.state.rate_limiter = TokenBucketLimiter(
     int(os.environ.get("BANKSHIELD_RATE_LIMIT_PER_MIN", "300")))
@@ -134,9 +137,11 @@ app.state.playbooks = playbook_engine
 stream_broker = StreamBroker()
 model_registry = ModelRegistry()
 backpressure_stream = BackpressureStream(capacity=100, policy="reject")
+exactly_once_stream = ExactlyOnceStream()
 app.state.stream_broker = stream_broker
 app.state.model_registry = model_registry
 app.state.backpressure_stream = backpressure_stream
+app.state.exactly_once_stream = exactly_once_stream
 
 cipher = FieldCipher()
 mfa = MfaService()
@@ -308,8 +313,8 @@ def _security_status_uncached() -> dict:
 
 @app.get("/api/v1/health")
 def health() -> dict:
-    return {"status": "ok", "service": "bankshield-ai", "version": "1.4.0",
-            "phase": "phase-5-upgrade-1",
+    return {"status": "ok", "service": "bankshield-ai", "version": "1.5.0",
+            "phase": "phase-5-upgrade-level-2",
             "api_stability": "v1 frozen; additive changes only",
             "config": validate_config(),
             "multi_tenant": True, "default_tenant": DEFAULT_TENANT,
@@ -342,7 +347,7 @@ def ready() -> dict:
               "database": bool(database_config()),
               "audit_chain": store.verify_audit_chain().get("valid", True)}
     return {"ready": all(checks.values()), "checks": checks,
-            "version": "1.4.0", "phase": "phase-5-upgrade-1", "data": "synthetic only"}
+            "version": "1.5.0", "phase": "phase-5-upgrade-level-2", "data": "synthetic only"}
 
 
 @app.get("/api/v1/config/validate")
@@ -745,7 +750,7 @@ def webhook_status() -> dict:
 @app.post("/api/v1/webhooks/test", dependencies=[Depends(require_role("admin"))])
 def webhook_test() -> dict:
     result = webhooks.send_with_retry("webhook_test",
-                           {"service": "bankshield-ai", "version": "1.4.0",
+                           {"service": "bankshield-ai", "version": "1.5.0",
                             "data": "synthetic only"})
     store.record_webhook("webhook_test", result)
     if result.get("dead_letter"):
@@ -1214,7 +1219,7 @@ class PlaybookDecision(BaseModel):
 
 @app.get("/api/v1/adaptive/status", dependencies=[Depends(require_role("viewer"))])
 def adaptive_status() -> dict:
-    return {"phase": "phase-5-upgrade-1", "version": "1.4.0",
+    return {"phase": "phase-5-upgrade-level-2", "version": "1.5.0",
             "attackers": attacker_profiler.summary(),
             "thresholds": adaptive_thresholds.all_thresholds(),
             "federated": federated.status(),
@@ -1564,7 +1569,7 @@ def run_export_schedule(schedule_id: int, actor: str = "analyst",
                                    next_run(schedule["cadence"]), actor)
 
 
-# --- Phase 4 Final suite (carried into v1.4.0): simulation suite, executive summary,
+# --- Phase 4 Final suite (carried into v1.5.0): simulation suite, executive summary,
 # honest compliance mapping (mapping only, never certification) ---
 @app.get("/api/v1/simulation/suite",
          dependencies=[Depends(require_role("viewer"))])
@@ -1602,7 +1607,7 @@ def executive_page() -> str:
     return EXECUTIVE_HTML
 
 
-# --- Phase 5 (v1.3.0, carried into v1.4.0): streaming simulation, fraud rings,
+# --- Phase 5 (v1.3.0, carried into v1.5.0): streaming simulation, fraud rings,
 # customer risk journey, ML model registry simulation ---
 class StreamPublish(BaseModel):
     topic: str = Field(default="transactions", min_length=1, max_length=80)
@@ -1696,7 +1701,7 @@ def model_drift(name: str, current_f1: float = 0.90) -> dict:
     return result
 
 
-# --- v1.4.0 Phase 5 Upgrade 1: stream backpressure + dead-letter,
+# --- v1.4.0 Phase 5 Upgrade 1 (carried into v1.5.0): backpressure + dead-letter,
 # fraud-ring visualization data, model A/B test, alert correlation ---
 class BackpressurePublish(BaseModel):
     key: str = Field(default="ACC-1001", max_length=120)
@@ -1733,7 +1738,7 @@ def backpressure_simulate(count: int = 120, consumer_rate: int = 40,
               "rejected": result["rejected_backpressure"],
               "dead_lettered": result["dead_lettered_total"]})
     store.audit_entry("system", "backpressure_simulation",
-                      "phase-5-upgrade-1",
+                      "phase-5-upgrade-level-2",
                       f"published {result['published']} synthetic, "
                       f"rejected {result['rejected_backpressure']}, "
                       f"dlq {result['dead_lettered_total']}")
@@ -1749,7 +1754,7 @@ def stream_dead_letter(limit: int = 50) -> dict:
 def stream_dead_letter_replay(fix_poison: bool = True,
                               actor: str = "analyst") -> dict:
     result = backpressure_stream.replay_dead_letters(fix_poison)
-    store.audit_entry(actor, "dead_letter_replay", "phase-5-upgrade-1",
+    store.audit_entry(actor, "dead_letter_replay", "phase-5-upgrade-level-2",
                       f"replayed {result['replayed']} synthetic")
     _publish("dead_letter_replay", {"replayed": result["replayed"]})
     return result
@@ -1782,3 +1787,109 @@ def model_ab_test(name: str, body: ABTestRequest) -> dict:
                                "winner": result["winner"]})
     return result
 
+
+
+# --- v1.5.0 Phase 5 Upgrade Level 2: exactly-once stream simulation,
+# fraud-ring case linking, SHAP-like explainability, SLA escalation ---
+class ExactlyOncePublish(BaseModel):
+    producer_id: str = Field(default="bankshield-producer",
+                             min_length=1, max_length=80)
+    sequence: int = Field(default=0, ge=0)
+    key: str = Field(default="ACC-1001", max_length=120)
+    payload: dict = {}
+
+class ExplainRequest(BaseModel):
+    features: dict = {}
+
+@app.get("/api/v1/stream/exactly-once/status",
+         dependencies=[Depends(require_role("viewer"))])
+def exactly_once_status() -> dict:
+    return exactly_once_stream.status()
+
+@app.post("/api/v1/stream/exactly-once/publish",
+          dependencies=[Depends(require_role("analyst"))])
+def exactly_once_publish(body: ExactlyOncePublish) -> dict:
+    return exactly_once_stream.publish(body.producer_id, body.sequence,
+                                       body.key, body.payload)
+
+@app.post("/api/v1/stream/exactly-once/process",
+          dependencies=[Depends(require_role("analyst"))])
+def exactly_once_process(max_records: int = 100,
+                         redeliver: bool = False) -> dict:
+    return exactly_once_stream.process(max(1, min(max_records, 1000)),
+                                       redeliver=redeliver)
+
+@app.post("/api/v1/stream/exactly-once/simulate",
+          dependencies=[Depends(require_role("analyst"))])
+def exactly_once_simulate(count: int = 40,
+                          duplicate_every: int = 4) -> dict:
+    result = exactly_once_stream.simulate(count, duplicate_every)
+    _publish("exactly_once_simulation",
+             {"published_unique": result["published_unique"],
+              "exactly_once_holds": result["exactly_once_holds"]})
+    store.audit_entry("system", "exactly_once_simulation",
+                      "phase-5-upgrade-level-2",
+                      f"unique {result['published_unique']} synthetic, "
+                      f"holds {result['exactly_once_holds']}")
+    return result
+
+@app.get("/api/v1/graph/fraud-rings/case-links",
+         dependencies=[Depends(require_role("viewer"))])
+def graph_fraud_ring_case_links(
+        min_size: int = 3,
+        x_tenant_id: str | None = Header(default=None)) -> dict:
+    tenant = tenant_of(x_tenant_id)
+    return {"tenant_id": tenant, **ring_case_link_plan(
+        engine_for(tenant).graph,
+        store.alerts(tenant_id=tenant, limit=500),
+        store.cases(tenant_id=tenant),
+        max(2, min(min_size, 50)))}
+
+@app.post("/api/v1/graph/fraud-rings/case-links",
+          dependencies=[Depends(require_role("analyst"))])
+def graph_fraud_ring_case_links_apply(
+        min_size: int = 3, actor: str = "analyst",
+        x_tenant_id: str | None = Header(default=None)) -> dict:
+    tenant = tenant_of(x_tenant_id)
+    result = apply_ring_case_links(store, engine_for(tenant).graph,
+                                   tenant, actor=actor,
+                                   min_size=max(2, min(min_size, 50)))
+    store.audit_entry(actor, "fraud_ring_case_linking",
+                      "phase-5-upgrade-level-2",
+                      f"created {result['created_count']} cases, "
+                      f"skipped {result['skipped_count']}")
+    _publish("fraud_ring_case_linking",
+             {"created": result["created_count"]})
+    return result
+
+@app.post("/api/v1/models/{name}/explain",
+          dependencies=[Depends(require_role("viewer"))])
+def model_explain(name: str, body: ExplainRequest) -> dict:
+    if name not in model_registry.models:
+        raise HTTPException(404, "model not found")
+    try:
+        return explain_features(body.features, model_name=name)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+@app.get("/api/v1/analyst/sla-escalations",
+         dependencies=[Depends(require_role("viewer"))])
+def analyst_sla_escalations(
+        x_tenant_id: str | None = Header(default=None)) -> dict:
+    tenant = tenant_of(x_tenant_id)
+    return {"tenant_id": tenant, **sla_escalation_plan(
+        store.alerts(tenant_id=tenant, limit=500))}
+
+@app.post("/api/v1/analyst/sla-escalations/run",
+          dependencies=[Depends(require_role("analyst"))])
+def analyst_sla_escalations_run(
+        actor: str = "system",
+        x_tenant_id: str | None = Header(default=None)) -> dict:
+    tenant = tenant_of(x_tenant_id)
+    result = run_sla_escalations(store, tenant, actor=actor)
+    store.audit_entry(actor, "sla_escalation_run",
+                      "phase-5-upgrade-level-2",
+                      f"applied {result['applied_count']} escalations")
+    _publish("sla_escalation_run",
+             {"applied": result["applied_count"]})
+    return result

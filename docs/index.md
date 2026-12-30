@@ -1,4 +1,4 @@
-# BankShield AI — Documentation Index (v1.4.0, Phase 5 Upgrade 1)
+# BankShield AI — Documentation Index (v1.5.0, Phase 5 Upgrade Level 2)
 
 Defensive bank fraud firewall **prototype, synthetic data only**.
 Not production banking software. No compliance certification is claimed.
@@ -18,12 +18,19 @@ Not production banking software. No compliance certification is claimed.
 - [Performance](performance.md)
 
 ## Features by phase
+- [Phase 5 Upgrade Level 2](phase5-upgrade-level-2.md) — exactly-once stream, ring case linking, SHAP-like explainability, SLA escalation
 - [Phase 5 Upgrade 1](phase5-upgrade-1.md) — backpressure/dead-letter, ring visualization, A/B test, alert correlation
 - [Phase 5](phase5.md) — streaming, fraud rings, risk journey, ML registry
 - [Adaptive defence](adaptive-defence.md) — Phase 4
 - [Analyst workflow](analyst-workflow.md) — v1.1.0
 - [Compliance mapping](compliance-mapping.md) — honest mapping, not certification
 - [Migration to v1](migration-v1.md)
+
+## Phase 5 Upgrade Level 2 endpoints (v1.5.0)
+- `GET /api/v1/stream/exactly-once/status` + `POST .../simulate` — idempotent producer + dedupe ledger simulation
+- `GET|POST /api/v1/graph/fraud-rings/case-links` — ring-to-case plan / idempotent apply
+- `POST /api/v1/models/{name}/explain` — SHAP-like additive feature contributions
+- `GET /api/v1/analyst/sla-escalations` + `POST .../run` — SLA escalation plan / audited apply
 
 ## Phase 5 Upgrade 1 endpoints (v1.4.0)
 - `GET /api/v1/stream/backpressure/status` + `POST .../simulate` — bounded-queue backpressure simulation

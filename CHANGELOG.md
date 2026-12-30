@@ -1,5 +1,22 @@
 # Changelog
 
+## v1.5.0 — 2026-12-30 (Phase 5 Upgrade Level 2)
+- Stream exactly-once simulation: idempotent producer (producer_id +
+  sequence dedupe) + consumer dedupe ledger; producer retries and
+  crash/replay re-deliveries never apply a record twice, duplicates
+  always counted
+- Fraud-ring case linking: dry-run plan maps each ring to one SOC case
+  with matching open alerts; idempotent apply, tenant-scoped
+- SHAP-like explainability simulation: additive feature contributions
+  (baseline + contributions = score), unknown features rejected,
+  transparent simulation weights (not a real SHAP explainer)
+- Analyst SLA escalation engine: breached/near-breach/unassigned-P1
+  plan, analyst → SOC lead → duty manager ladder, audited apply capped
+  at 3 auto-escalations per alert
+- Dashboard Phase 5 Upgrade Level 2 branding/panels,
+  docs/phase5-upgrade-level-2.md, SBOM regenerated
+- 177 tests; synthetic-data prototype, not PyPI-published
+
 ## v1.4.0 — 2026-12-30 (Phase 5 Upgrade 1)
 - Stream backpressure simulation: bounded in-process queue, pressure
   levels (normal/elevated/critical), reject policy (never silent drop)
