@@ -1,4 +1,4 @@
-# BankShield AI — Documentation Index (v1.2.0, Phase 4 Final)
+# BankShield AI — Documentation Index (v1.3.0, Phase 5)
 
 Defensive bank fraud firewall **prototype, synthetic data only**.
 Not production banking software. No compliance certification is claimed.
@@ -18,10 +18,17 @@ Not production banking software. No compliance certification is claimed.
 - [Performance](performance.md)
 
 ## Features by phase
+- [Phase 5](phase5.md) — streaming, fraud rings, risk journey, ML registry
 - [Adaptive defence](adaptive-defence.md) — Phase 4
 - [Analyst workflow](analyst-workflow.md) — v1.1.0
 - [Compliance mapping](compliance-mapping.md) — honest mapping, not certification
 - [Migration to v1](migration-v1.md)
+
+## Phase 5 endpoints (v1.3.0)
+- `GET /api/v1/stream/status` + `POST /api/v1/stream/simulate` — Kafka-like simulation
+- `GET /api/v1/graph/fraud-rings` — graph clustering
+- `GET /api/v1/customers/{id}/risk-journey` — risk timeline
+- `GET /api/v1/models/registry` — ML registry simulation
 
 ## Final endpoints (v1.2.0)
 - `GET /api/v1/simulation/suite` — end-to-end attack simulation (synthetic)

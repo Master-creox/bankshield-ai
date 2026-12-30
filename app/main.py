@@ -1,4 +1,4 @@
-"""BankShield AI — FastAPI core (v1.2.0, Phase 4 Final upgrade).
+"""BankShield AI — FastAPI core (v1.3.0, Phase 5).
 
 Defensive prototype. Synthetic data only. No real bank system is
 connected, scanned or touched.
@@ -50,11 +50,12 @@ from .workflow import (CADENCES, EXPORT_FORMATS, alert_matches,
                        simulate_export)
 from .final_suite import (EXECUTIVE_HTML, compliance_mapping,
                           executive_summary, run_attack_simulation_suite)
+from .phase5 import ModelRegistry, StreamBroker, fraud_rings, risk_journey
 from .adaptive import (PLAYBOOKS, AdaptiveThresholds, AttackerProfiler,
                        FederatedSimulation, PlaybookEngine,
                        assess_voice_approval, guard_chatbot_input)
 
-app = FastAPI(title="BankShield AI", version="1.2.0",
+app = FastAPI(title="BankShield AI", version="1.3.0",
               description="Real-time bank fraud firewall prototype — synthetic data only.")
 app.state.rate_limiter = TokenBucketLimiter(
     int(os.environ.get("BANKSHIELD_RATE_LIMIT_PER_MIN", "300")))
@@ -127,6 +128,11 @@ app.state.adaptive_thresholds = adaptive_thresholds
 app.state.attacker_profiler = attacker_profiler
 app.state.federated = federated
 app.state.playbooks = playbook_engine
+
+stream_broker = StreamBroker()
+model_registry = ModelRegistry()
+app.state.stream_broker = stream_broker
+app.state.model_registry = model_registry
 
 cipher = FieldCipher()
 mfa = MfaService()
@@ -298,8 +304,8 @@ def _security_status_uncached() -> dict:
 
 @app.get("/api/v1/health")
 def health() -> dict:
-    return {"status": "ok", "service": "bankshield-ai", "version": "1.2.0",
-            "phase": "phase-4-final",
+    return {"status": "ok", "service": "bankshield-ai", "version": "1.3.0",
+            "phase": "phase-5",
             "api_stability": "v1 frozen; additive changes only",
             "config": validate_config(),
             "multi_tenant": True, "default_tenant": DEFAULT_TENANT,
@@ -332,7 +338,7 @@ def ready() -> dict:
               "database": bool(database_config()),
               "audit_chain": store.verify_audit_chain().get("valid", True)}
     return {"ready": all(checks.values()), "checks": checks,
-            "version": "1.2.0", "phase": "phase-4-final", "data": "synthetic only"}
+            "version": "1.3.0", "phase": "phase-5", "data": "synthetic only"}
 
 
 @app.get("/api/v1/config/validate")
@@ -726,7 +732,7 @@ def webhook_status() -> dict:
 @app.post("/api/v1/webhooks/test", dependencies=[Depends(require_role("admin"))])
 def webhook_test() -> dict:
     result = webhooks.send_with_retry("webhook_test",
-                           {"service": "bankshield-ai", "version": "1.2.0",
+                           {"service": "bankshield-ai", "version": "1.3.0",
                             "data": "synthetic only"})
     store.record_webhook("webhook_test", result)
     if result.get("dead_letter"):
@@ -1195,7 +1201,7 @@ class PlaybookDecision(BaseModel):
 
 @app.get("/api/v1/adaptive/status", dependencies=[Depends(require_role("viewer"))])
 def adaptive_status() -> dict:
-    return {"phase": "phase-4-final", "version": "1.2.0",
+    return {"phase": "phase-5", "version": "1.3.0",
             "attackers": attacker_profiler.summary(),
             "thresholds": adaptive_thresholds.all_thresholds(),
             "federated": federated.status(),
@@ -1379,7 +1385,7 @@ def reject_playbook_run(run_id: str, body: PlaybookDecision) -> dict:
     return run
 
 
-# --- v1.2.0 analyst workflow: bulk actions, saved filters,
+# --- v1.1.0 analyst workflow: bulk actions, saved filters,
 #     export scheduling simulation, i18n labels ---
 class BulkAlertAction(BaseModel):
     alert_ids: list[int] = Field(min_length=1, max_length=100)
@@ -1545,7 +1551,7 @@ def run_export_schedule(schedule_id: int, actor: str = "analyst",
                                    next_run(schedule["cadence"]), actor)
 
 
-# --- v1.2.0 Phase 4 Final: simulation suite, executive summary,
+# --- Phase 4 Final suite (carried into v1.3.0): simulation suite, executive summary,
 # honest compliance mapping (mapping only, never certification) ---
 @app.get("/api/v1/simulation/suite",
          dependencies=[Depends(require_role("viewer"))])
@@ -1581,3 +1587,97 @@ def compliance_mapping_endpoint() -> dict:
 @app.get("/executive", response_class=HTMLResponse)
 def executive_page() -> str:
     return EXECUTIVE_HTML
+
+
+# --- v1.3.0 Phase 5: streaming simulation, fraud rings,
+# customer risk journey, ML model registry simulation ---
+class StreamPublish(BaseModel):
+    topic: str = Field(default="transactions", min_length=1, max_length=80)
+    key: str = Field(default="ACC-1001", max_length=120)
+    payload: dict = {}
+
+class ModelRegister(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    version: str = Field(min_length=1, max_length=40)
+    metrics: dict = {}
+    stage: str = "staging"
+
+@app.get("/api/v1/stream/status", dependencies=[Depends(require_role("viewer"))])
+def stream_status() -> dict:
+    return stream_broker.status()
+
+@app.post("/api/v1/stream/publish", dependencies=[Depends(require_role("analyst"))])
+def stream_publish(body: StreamPublish) -> dict:
+    return stream_broker.publish(body.topic, body.key, body.payload)
+
+@app.get("/api/v1/stream/poll", dependencies=[Depends(require_role("viewer"))])
+def stream_poll(topic: str = "transactions", group: str = "soc",
+                max_records: int = 50) -> dict:
+    return stream_broker.poll(topic, group, max(1, min(max_records, 500)))
+
+@app.post("/api/v1/stream/commit", dependencies=[Depends(require_role("analyst"))])
+def stream_commit(topic: str = "transactions", group: str = "soc") -> dict:
+    return stream_broker.commit(topic, group)
+
+@app.post("/api/v1/stream/simulate", dependencies=[Depends(require_role("analyst"))])
+def stream_simulate(count: int = 30) -> dict:
+    result = stream_broker.simulate(count)
+    _publish("stream_simulation", {"published": result["published"],
+                                  "blocked": result["blocked"]})
+    store.audit_entry("system", "stream_simulation", "phase-5",
+                      f"published {result['published']} synthetic")
+    return result
+
+@app.get("/api/v1/graph/fraud-rings", dependencies=[Depends(require_role("viewer"))])
+def graph_fraud_rings(min_size: int = 3,
+                      x_tenant_id: str | None = Header(default=None)) -> dict:
+    tenant = tenant_of(x_tenant_id)
+    return {"tenant_id": tenant,
+            **fraud_rings(engine_for(tenant).graph, max(2, min(min_size, 50)))}
+
+@app.get("/api/v1/customers/{account_id}/risk-journey",
+         dependencies=[Depends(require_role("viewer"))])
+def customer_risk_journey(account_id: str,
+                          x_tenant_id: str | None = Header(default=None)) -> dict:
+    tenant = tenant_of(x_tenant_id)
+    return {"tenant_id": tenant, **risk_journey(
+        account_id, store.recent_decisions(500, tenant),
+        store.alerts(tenant_id=tenant, limit=500))}
+
+@app.get("/api/v1/models/registry", dependencies=[Depends(require_role("viewer"))])
+def models_registry() -> dict:
+    return model_registry.list()
+
+@app.post("/api/v1/models/registry", dependencies=[Depends(require_role("admin"))])
+def register_model(body: ModelRegister) -> dict:
+    try:
+        return model_registry.register(body.name, body.version,
+                                       body.metrics, body.stage)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+@app.get("/api/v1/models/{name}/compare", dependencies=[Depends(require_role("viewer"))])
+def compare_model(name: str) -> dict:
+    result = model_registry.compare(name)
+    if not result["versions"]:
+        raise HTTPException(404, "model not found")
+    return result
+
+@app.post("/api/v1/models/{name}/{version}/promote",
+          dependencies=[Depends(require_role("admin"))])
+def promote_model(name: str, version: str, actor: str = "admin") -> dict:
+    result = model_registry.promote(name, version)
+    if result is None:
+        raise HTTPException(404, "model version not found")
+    store.audit_entry(actor, "model_promoted", f"model:{name}", version)
+    _publish("model_promoted", {"name": name, "version": version})
+    return result
+
+@app.get("/api/v1/models/{name}/drift", dependencies=[Depends(require_role("viewer"))])
+def model_drift(name: str, current_f1: float = 0.90) -> dict:
+    if not 0 <= current_f1 <= 1:
+        raise HTTPException(422, "current_f1 must be 0..1")
+    result = model_registry.drift(name, current_f1)
+    if result is None:
+        raise HTTPException(404, "champion model not found")
+    return result

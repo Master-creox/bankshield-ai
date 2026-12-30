@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.3.0 — 2026-12-30 (Phase 5)
+- Real-time streaming simulation: Kafka-like in-process broker with
+  topics, partitions, offsets, consumer groups, poll/commit and lag
+- Fraud ring detection via union-find graph clustering (transfers +
+  shared device/IP), ring risk score and explanation
+- Customer risk journey timeline (decisions + alerts, peak/latest, trend)
+- ML model registry simulation: champion/challenger, synthetic metrics,
+  promotion, drift check; no real bank training data
+- Dashboard Phase 5 branding/panels, docs/phase5.md, SBOM regenerated
+- Synthetic-data prototype; not PyPI-published
+
 ## v1.2.0 — 2026-12-30 (Phase 4 Final Upgrade)
 - End-to-end attack simulation suite (GET /api/v1/simulation/suite,
   python final_demo.py): all phases in one defensive synthetic run,
