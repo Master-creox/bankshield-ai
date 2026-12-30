@@ -34,11 +34,11 @@ def _events():
 
 def test_version_phase5_upgrade_level4():
     h = client.get("/api/v1/health").json()
-    assert h["version"] == "1.7.0"
-    assert h["phase"] == "phase-5-upgrade-level-4"
+    assert h["version"] == "1.8.0"
+    assert h["phase"] == "phase-5-level-5-final"
     info = client.get("/api/v1/release/info").json()
-    assert info["version"] == "1.7.0"
-    assert info["release"] == "Phase 5 Upgrade Level 4"
+    assert info["version"] == "1.8.0"
+    assert info["release"] == "Phase 5 Level 5 Final Advance Upgrade"
     assert "docs/phase5-upgrade-level-4.md" in info["docs"]
     assert info["package"]["published_to_pypi"] is False
 
@@ -274,7 +274,7 @@ def test_incident_timeline_api():
 
 def test_dashboard_and_notes_level4():
     page = client.get("/").text
-    assert "v1.7.0" in page
+    assert "v1.8.0" in page
     assert "Phase 5 Upgrade Level 4" in page
     assert "Stream windowing" in page
     assert "Incident timeline" in page or "incident timeline" in page

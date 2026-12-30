@@ -1,4 +1,4 @@
-"""Phase 5 Upgrade 1 (v1.4.0, carried into v1.7.0): stream backpressure + dead-letter simulation,
+"""Phase 5 Upgrade 1 (v1.4.0, carried into v1.8.0): stream backpressure + dead-letter simulation,
 fraud-ring visualization data, model A/B test simulation, alert correlation.
 
 Synthetic/defensive prototype only. No real Kafka, bank system, customer,

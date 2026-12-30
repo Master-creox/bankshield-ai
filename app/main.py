@@ -1,4 +1,4 @@
-"""BankShield AI — FastAPI core (v1.7.0, Phase 5 Upgrade Level 4).
+"""BankShield AI — FastAPI core (v1.8.0, Phase 5 Level 5 Final Advance Upgrade).
 
 Defensive prototype. Synthetic data only. No real bank system is
 connected, scanned or touched.
@@ -62,11 +62,14 @@ from .phase5_level3 import (SchemaRegistry, fairness_audit,
 from .phase5_level4 import (WindowStream, fraud_ring_forecast,
                             incident_timeline, model_monitoring,
                             window_aggregate)
+from .phase5_level5 import (control_center as phase5_control_center,
+                            executive_phase5_report,
+                            final_phase5_simulation)
 from .adaptive import (PLAYBOOKS, AdaptiveThresholds, AttackerProfiler,
                        FederatedSimulation, PlaybookEngine,
                        assess_voice_approval, guard_chatbot_input)
 
-app = FastAPI(title="BankShield AI", version="1.7.0",
+app = FastAPI(title="BankShield AI", version="1.8.0",
               description="Real-time bank fraud firewall prototype — synthetic data only.")
 app.state.rate_limiter = TokenBucketLimiter(
     int(os.environ.get("BANKSHIELD_RATE_LIMIT_PER_MIN", "300")))
@@ -323,8 +326,8 @@ def _security_status_uncached() -> dict:
 
 @app.get("/api/v1/health")
 def health() -> dict:
-    return {"status": "ok", "service": "bankshield-ai", "version": "1.7.0",
-            "phase": "phase-5-upgrade-level-4",
+    return {"status": "ok", "service": "bankshield-ai", "version": "1.8.0",
+            "phase": "phase-5-level-5-final",
             "api_stability": "v1 frozen; additive changes only",
             "config": validate_config(),
             "multi_tenant": True, "default_tenant": DEFAULT_TENANT,
@@ -357,7 +360,7 @@ def ready() -> dict:
               "database": bool(database_config()),
               "audit_chain": store.verify_audit_chain().get("valid", True)}
     return {"ready": all(checks.values()), "checks": checks,
-            "version": "1.7.0", "phase": "phase-5-upgrade-level-4", "data": "synthetic only"}
+            "version": "1.8.0", "phase": "phase-5-level-5-final", "data": "synthetic only"}
 
 
 @app.get("/api/v1/config/validate")
@@ -760,7 +763,7 @@ def webhook_status() -> dict:
 @app.post("/api/v1/webhooks/test", dependencies=[Depends(require_role("admin"))])
 def webhook_test() -> dict:
     result = webhooks.send_with_retry("webhook_test",
-                           {"service": "bankshield-ai", "version": "1.7.0",
+                           {"service": "bankshield-ai", "version": "1.8.0",
                             "data": "synthetic only"})
     store.record_webhook("webhook_test", result)
     if result.get("dead_letter"):
@@ -1229,7 +1232,7 @@ class PlaybookDecision(BaseModel):
 
 @app.get("/api/v1/adaptive/status", dependencies=[Depends(require_role("viewer"))])
 def adaptive_status() -> dict:
-    return {"phase": "phase-5-upgrade-level-4", "version": "1.7.0",
+    return {"phase": "phase-5-level-5-final", "version": "1.8.0",
             "attackers": attacker_profiler.summary(),
             "thresholds": adaptive_thresholds.all_thresholds(),
             "federated": federated.status(),
@@ -1579,7 +1582,7 @@ def run_export_schedule(schedule_id: int, actor: str = "analyst",
                                    next_run(schedule["cadence"]), actor)
 
 
-# --- Phase 4 Final suite (carried into v1.7.0): simulation suite, executive summary,
+# --- Phase 4 Final suite (carried into v1.8.0): simulation suite, executive summary,
 # honest compliance mapping (mapping only, never certification) ---
 @app.get("/api/v1/simulation/suite",
          dependencies=[Depends(require_role("viewer"))])
@@ -1617,7 +1620,7 @@ def executive_page() -> str:
     return EXECUTIVE_HTML
 
 
-# --- Phase 5 (v1.3.0, carried into v1.7.0): streaming simulation, fraud rings,
+# --- Phase 5 (v1.3.0, carried into v1.8.0): streaming simulation, fraud rings,
 # customer risk journey, ML model registry simulation ---
 class StreamPublish(BaseModel):
     topic: str = Field(default="transactions", min_length=1, max_length=80)
@@ -1711,7 +1714,7 @@ def model_drift(name: str, current_f1: float = 0.90) -> dict:
     return result
 
 
-# --- v1.4.0 Phase 5 Upgrade 1 (carried into v1.7.0): backpressure + dead-letter,
+# --- v1.4.0 Phase 5 Upgrade 1 (carried into v1.8.0): backpressure + dead-letter,
 # fraud-ring visualization data, model A/B test, alert correlation ---
 class BackpressurePublish(BaseModel):
     key: str = Field(default="ACC-1001", max_length=120)
@@ -1799,7 +1802,7 @@ def model_ab_test(name: str, body: ABTestRequest) -> dict:
 
 
 
-# --- v1.5.0 Phase 5 Upgrade Level 2 (carried into v1.7.0): exactly-once stream simulation,
+# --- v1.5.0 Phase 5 Upgrade Level 2 (carried into v1.8.0): exactly-once stream simulation,
 # fraud-ring case linking, SHAP-like explainability, SLA escalation ---
 class ExactlyOncePublish(BaseModel):
     producer_id: str = Field(default="bankshield-producer",
@@ -1905,7 +1908,7 @@ def analyst_sla_escalations_run(
     return result
 
 
-# --- v1.6.0 Phase 5 Upgrade Level 3 (carried into v1.7.0): schema registry simulation,
+# --- v1.6.0 Phase 5 Upgrade Level 3 (carried into v1.8.0): schema registry simulation,
 # fraud-ring temporal evolution, fairness audit, shift handover ---
 class SchemaRegister(BaseModel):
     subject: str = Field(min_length=1, max_length=120)
@@ -2022,7 +2025,7 @@ def analyst_shift_handover(
         raise HTTPException(422, "format must be json or markdown")
     return {"tenant_id": tenant, **report}
 
-# --- v1.7.0 Phase 5 Upgrade Level 4: stream windowing/aggregation,
+# --- v1.7.0 Phase 5 Upgrade Level 4 (carried into v1.8.0): stream windowing/aggregation,
 # fraud-ring risk forecasting, model monitoring, incident timeline ---
 class WindowAggregateRequest(BaseModel):
     events: list[dict]
@@ -2115,3 +2118,59 @@ def incident_timeline_endpoint(
         raise HTTPException(422, "format must be json or markdown")
     return report
 
+# --- v1.8.0 Phase 5 Level 5 Final Advance Upgrade: unified control
+# center, health score, final all-level simulation, executive report ---
+def _phase5_center(tenant: str) -> dict:
+    return phase5_control_center(
+        store, engine_for(tenant).graph, model_registry, stream_broker,
+        backpressure_stream, exactly_once_stream, schema_registry,
+        window_stream, tenant_id=tenant)
+
+@app.get("/api/v1/phase5/control-center",
+         dependencies=[Depends(require_role("viewer"))])
+def phase5_control_center_endpoint(
+        x_tenant_id: str | None = Header(default=None)) -> dict:
+    """Unified read-only Phase 5 control center for one tenant."""
+    return _phase5_center(tenant_of(x_tenant_id))
+
+@app.get("/api/v1/phase5/health",
+         dependencies=[Depends(require_role("viewer"))])
+def phase5_health_endpoint(
+        x_tenant_id: str | None = Header(default=None)) -> dict:
+    """Stream+graph+model+operations health score (explainable)."""
+    tenant = tenant_of(x_tenant_id)
+    center = _phase5_center(tenant)
+    return {"tenant_id": tenant, "version": center["version"],
+            "phase": center["phase"], **center["health"]}
+
+@app.post("/api/v1/phase5/final-simulation",
+          dependencies=[Depends(require_role("analyst"))])
+def phase5_final_simulation_endpoint(seed: int = 42) -> dict:
+    """Final simulation combining every Phase 5 level (isolated)."""
+    result = final_phase5_simulation(seed=seed)
+    store.audit_entry("system", "phase5_final_simulation",
+                      "phase-5-level-5-final",
+                      f"{result['passed']}/{result['total']} checks")
+    _publish("phase5_final_simulation",
+             {"passed": result["passed"], "total": result["total"],
+              "health_score": result["health"]["score"]})
+    return result
+
+@app.get("/api/v1/phase5/executive-report",
+         dependencies=[Depends(require_role("viewer"))])
+def phase5_executive_report_endpoint(
+        format: str = "json", run_simulation: bool = True,
+        x_tenant_id: str | None = Header(default=None)):
+    """Executive Phase 5 report (JSON or Markdown)."""
+    tenant = tenant_of(x_tenant_id)
+    report = executive_phase5_report(
+        store, engine_for(tenant).graph, model_registry,
+        stream_broker, backpressure_stream, exactly_once_stream,
+        schema_registry, window_stream, tenant_id=tenant,
+        run_simulation=run_simulation)
+    if format == "markdown":
+        return PlainTextResponse(report["markdown"],
+                                 media_type="text/markdown")
+    if format != "json":
+        raise HTTPException(422, "format must be json or markdown")
+    return report

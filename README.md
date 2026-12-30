@@ -58,6 +58,7 @@ BankShield AI watches that behaviour.
 | **Audit hash chain (v0.6)** | Every audit entry hash-linked to the previous; tamper/delete detection via verify endpoint |
 | **Backup/restore (v0.6)** | Checksummed JSON export/import, tampered backup refused, vault stays encrypted |
 | **Pentest checklist (v0.6)** | `docs/pentest-checklist.md` — authorized own-deployment testing only, automated in tests |
+| **Phase 5 Level 5 Final (v1.8.0)** | Unified Phase 5 control center (one read-only tenant-scoped API over stream/graph/model/operations), transparent stream+graph+model+operations health score with labelled deductions (analyst-attention indicator, not certification), final all-level simulation (20 checks, isolated), executive Phase 5 report (JSON + Markdown) — `docs/phase5-level-5-final.md` |
 | **Phase 5 Upgrade Level 4 (v1.7.0)** | Stream windowing/aggregation simulation (tumbling/hopping/session event-time windows, watermark + allowed lateness, late events counted), fraud-ring risk forecasting (linear-trend extrapolation with confidence labels, planning aid not prediction), model monitoring dashboard data (seeded synthetic F1 drift/latency/PSI/error-rate series, alerts need analyst review, no auto-retrain), incident timeline reconstruction (tenant-scoped phase-classified merge of decisions/alerts/cases/audit, JSON + Markdown) — `docs/phase5-upgrade-level-4.md` |
 | **Phase 5 Upgrade Level 3 (v1.6.0)** | Stream schema registry simulation (versioned subjects, BACKWARD/FORWARD/FULL compatibility gates, payload validation), fraud-ring temporal evolution (cumulative snapshots, formed/expanded tracking), model fairness audit simulation (operational cohorts, four-fifths ratio, not certification), SOC shift handover report (JSON + Markdown) — `docs/phase5-upgrade-level-3.md` |
 | **Phase 5 Upgrade Level 2 (v1.5.0)** | Stream exactly-once simulation (idempotent producer + consumer dedupe ledger; retries/replay never apply twice), fraud-ring case linking (dry-run plan, idempotent apply), SHAP-like additive feature-contribution explainability simulation, analyst SLA escalation engine (analyst → SOC lead → duty manager ladder) — `docs/phase5-upgrade-level-2.md` |
@@ -285,6 +286,7 @@ config included.
 - [x] Analyst Workflow (v1.1.0) — bulk alert actions, saved filters,
       export scheduling simulation, Hindi/English dashboard toggle,
       accessibility improvements, 137 tests
+- [x] Phase 5 Level 5 Final Advance Upgrade (v1.8.0) — unified control center, health score, final all-level simulation, executive Phase 5 report, 225 tests
 - [x] Phase 5 Upgrade Level 4 (v1.7.0) — stream windowing/aggregation, ring risk forecasting, model monitoring dashboard data, incident timeline reconstruction, 211 tests
 - [x] Phase 5 Upgrade Level 3 (v1.6.0) — schema registry simulation, ring temporal evolution, fairness audit simulation, SOC shift handover, 194 tests
 - [x] Phase 5 Upgrade Level 2 (v1.5.0) — exactly-once stream simulation, ring case linking, SHAP-like explainability, SLA escalation engine, 177 tests

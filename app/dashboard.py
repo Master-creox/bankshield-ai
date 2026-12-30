@@ -1,4 +1,4 @@
-"""Black-gold SOC dashboard v1.7.0 Phase 5 Upgrade Level 4 (server-rendered, no external assets).
+"""Black-gold SOC dashboard v1.8.0 Phase 5 Level 5 Final Advance Upgrade (server-rendered, no external assets).
 
 Charts from /api/v1/stats/series — no CDN, no tracking. Phase 2: SSE live
 feed, analyst alert actions wired to the API, incident export, webhook status.
@@ -7,7 +7,7 @@ feed, analyst alert actions wired to the API, incident export, webhook status.
 DASHBOARD_HTML = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BankShield AI — SOC Dashboard v1.7.0</title>
+<title>BankShield AI — SOC Dashboard v1.8.0</title>
 <style>
   body{background:#0a0a0c;color:#f5eeda;font-family:system-ui,Segoe UI,Roboto,sans-serif;margin:0;padding:24px}
   h1{color:#e8b93e;margin:0 0 4px} .sub{color:#b8ab8a;margin-bottom:20px}
@@ -41,7 +41,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 <a class="skip" href="#alerts-heading" data-i18n="skip_to_alerts">Skip to alert queue</a>
 <div role="group" aria-label="Language / Bhasha" style="text-align:right"><span data-i18n="language">Language</span>: <button class="small ghost" onclick="setLang('en')" aria-label="English">EN</button><button class="small ghost" onclick="setLang('hi')" aria-label="Hindi (Roman)">HI</button></div>
 <main aria-label="BankShield SOC dashboard">
-<h1>🛡️ BankShield AI <span style="font-size:16px;color:#b8ab8a">v1.7.0 · Phase 5 Upgrade Level 4 · Analyst Workflow · Windowing · Ring Forecast · Model Monitoring · Incident Timeline</span></h1>
+<h1>🛡️ BankShield AI <span style="font-size:16px;color:#b8ab8a">v1.8.0 · Phase 5 Level 5 Final · Analyst Workflow · Control Center · Health Score · Final Simulation · Executive Report</span></h1>
 <div class="sub" data-i18n="subtitle">Real-time bank fraud firewall — defensive prototype · synthetic data only · paisa jaane se pehle transaction roko</div>
 <div class="cards" id="cards"></div>
 <div class="grid">
@@ -73,6 +73,11 @@ DASHBOARD_HTML = """<!DOCTYPE html>
   <div class="panel"><h3>Phase 5 Upgrade Level 4 · Stream windowing</h3><div class="note">Event-time tumbling/hopping/session window aggregation with watermark and allowed lateness; late events counted, never silently merged. Simulation only. API: /api/v1/stream/windows/status · /simulate</div></div>
   <div class="panel"><h3>Phase 5 Upgrade Level 4 · Fraud ring risk forecast</h3><div class="note">Linear-trend extrapolation of ring size/amount/risk over evolution history with confidence labels. Planning aid, not proof, not a prediction about real people. API: /api/v1/graph/fraud-rings/forecast</div></div>
   <div class="panel"><h3>Phase 5 Upgrade Level 4 · Model monitoring + incident timeline</h3><div class="note">Seeded synthetic monitoring series (F1 drift, latency, PSI, error rate; alerts need analyst review, no auto-retrain) and tenant-scoped incident timeline reconstruction. API: /api/v1/models/monitoring · /api/v1/incident/timeline</div></div>
+</div>
+<div class="grid">
+  <div class="panel"><h3>Phase 5 Level 5 Final · Unified control center</h3><div class="note">One read-only API over every Phase 5 level: stream plumbing, graph risk, model health and SOC operations for the tenant. API: /api/v1/phase5/control-center</div></div>
+  <div class="panel"><h3>Phase 5 Level 5 Final · Health score</h3><div class="note">Transparent stream+graph+model+operations score with labelled deductions and recommended actions. Analyst-attention indicator, not certification. API: /api/v1/phase5/health</div></div>
+  <div class="panel"><h3>Phase 5 Level 5 Final · Final simulation + executive report</h3><div class="note">Isolated all-level simulation (20 checks) and executive Phase 5 report in JSON/Markdown. Synthetic only, no auto-action. API: POST /api/v1/phase5/final-simulation · GET /api/v1/phase5/executive-report</div></div>
 </div>
 <button onclick="runDemo()" data-i18n="run_demo">▶ Run 1,113-transaction attack simulation</button>
 <button class="ghost" onclick="runScenarios()">▶ Run AI-attack scenarios</button>

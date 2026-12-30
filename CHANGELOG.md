@@ -1,5 +1,25 @@
 # Changelog
 
+## v1.8.0 — 2026-12-30 (Phase 5 Level 5 Final Advance Upgrade)
+- Unified Phase 5 control center: one read-only tenant-scoped API
+  aggregating stream plumbing (broker lag, backpressure/DLQ,
+  exactly-once, schema registry, windows), graph risk (rings,
+  evolution, forecast), model health (registry, monitoring,
+  fairness) and SOC operations (queue, SLA, correlation, audit
+  chain, incident timeline), with checksum
+- Stream+graph+model+operations health score: transparent weighted
+  score (30/25/25/20) with grade, status, labelled point deductions
+  and recommended actions (analyst-attention indicator, not a
+  safety certification, no auto-action)
+- Final all-level simulation: 20 labelled checks combining Phase 5,
+  Upgrade 1 and Levels 2-5 in one isolated synthetic run; fresh
+  in-process instances, live state never polluted, seed-repeatable
+- Executive Phase 5 report: health, level catalogue, final
+  simulation result and snapshots as JSON + Markdown
+- Dashboard Phase 5 Level 5 Final branding/panels,
+  docs/phase5-level-5-final.md, SBOM regenerated
+- 225 tests; synthetic-data prototype, not PyPI-published
+
 ## v1.7.0 — 2026-12-30 (Phase 5 Upgrade Level 4)
 - Stream windowing/aggregation simulation: event-time tumbling,
   hopping and session windows per key, watermark + allowed lateness
